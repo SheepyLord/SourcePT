@@ -8,6 +8,7 @@
 #include "d3d_hooks.h"
 #include "game.h"
 #include "api_lights.h"
+#include "gmod_turbo.h"
 #include "gmod_lua.h"
 #include "engine_lights.h"
 #include "engine_materials.h"
@@ -193,6 +194,9 @@ bool loadOriginal() {
     return false;
   }
   g_origCreateInterface = reinterpret_cast<CreateInterfaceFn>(GetProcAddress(g_orig, "CreateInterface"));
+#ifdef PROXY_GAME_GMOD
+  proxy::gmod_turbo::installTransitions(g_orig);
+#endif
   if (!proxy::d3d::install(g_orig))
     log("proxy: neither a d3d9!Direct3DCreate9 nor a GetProcAddress import found; D3D hooks inactive");
   log("proxy: loaded original at %p", static_cast<void *>(g_orig));
@@ -1063,6 +1067,7 @@ DWORD WINAPI statisticsThread(void *) {
       proxy::api_lights::dumpStatistics(f);
 #ifdef PROXY_GAME_GMOD
       proxy::gmod_lua::dumpStatistics(f);
+      proxy::gmod_turbo::dumpStatistics(f);
 #endif
 #ifdef PROXY_X86_ENGINE
       proxy::x86::dumpEngineStatistics(f);

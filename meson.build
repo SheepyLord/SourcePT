@@ -75,7 +75,8 @@ variants = {
     'cpu': 'x86_64', 'what': 'Garry\'s Mod', 'args': ['-DPROXY_GAME_GMOD'],
     'sources': ['src/engine_hooks.cpp', 'src/remix_ui.cpp', 'src/engine_patches.cpp', 'src/engine_lights.cpp',
                 'src/engine_shadows.cpp', 'src/engine_nocull.cpp', 'src/engine_mirrors.cpp',
-                'src/workshop_content.cpp', 'src/gmod_build.cpp', 'src/pe_module.cpp', 'src/gmod_lua.cpp'],
+                'src/workshop_content.cpp', 'src/gmod_build.cpp', 'src/pe_module.cpp', 'src/gmod_lua.cpp',
+                'src/gmod_turbo.cpp'],
     'def': 'shaderapidx9.def',
   },
   # Source SDK 2013 Multiplayer x64 (Source SDK Base 2013 Multiplayer, Team
