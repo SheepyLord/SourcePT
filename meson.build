@@ -44,7 +44,7 @@ common_sources = [
   'src/host_passes.cpp', 'src/vb_origins.cpp', 'src/bake_sky.cpp', 'src/bake_sky_cache.cpp',
   'src/source_lights.cpp', 'src/styled_lights.cpp', 'src/frame_profile.cpp', 'src/light_editor.cpp',
   'src/shader_tables.cpp', 'src/fixed_function.cpp', 'src/api_lights.cpp',
-  'deps/lzma/LzmaDec.c', host_shaders,
+  'deps/lzma/LzmaDec.c', 'deps/lz4/lz4.c', host_shaders,
 ]
 cpp_compiler = meson.get_compiler('cpp')
 is_gcc_syntax = cpp_compiler.get_argument_syntax() == 'gcc'
@@ -171,7 +171,7 @@ if game == 'sdk2013sp-x32' or (game == 'all' and cpu == 'x86')
     link_args: link_args,
   )
 endif
-proxy_inc = include_directories(remix_inc, sdl_inc, 'deps/xxhash')
+proxy_inc = include_directories(remix_inc, sdl_inc, 'deps/xxhash', 'deps/lz4')
 
 if game != 'all'
   variant = variants[game]
