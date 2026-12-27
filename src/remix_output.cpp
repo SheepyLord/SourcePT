@@ -4928,9 +4928,8 @@ bool startRemix() {
   // Before SDL wraps the window in Startup: the game's own window procedure.
   const auto gameProc = reinterpret_cast<WNDPROC>(GetWindowLongPtrW(g_gameWindow, GWLP_WNDPROC));
 #ifdef PROXY_GAME_GMOD
-  // Subscribed Workshop content packages unpack their mods first: Startup
-  // already reads the mods directory.
-  proxy::workshop::finish();
+  // Workshop content must be ready before Startup scans the mods directory.
+  proxy::workshop::finish(lib);
 #endif
   diag::stage("OpenRemix: Startup (window %p): Vulkan device and swapchain", static_cast<void *>(g_gameWindow));
   if (const auto status = g_api.Startup(&startup); status != REMIXAPI_ERROR_CODE_SUCCESS) {
@@ -10021,7 +10020,11 @@ void shutdown() {
     return;
   g_ready = false;
   remix_ui::uninstall();
-  g_api.Shutdown();
+  if (g_api.Shutdown() == REMIXAPI_ERROR_CODE_SUCCESS) {
+#ifdef PROXY_GAME_GMOD
+    proxy::workshop::shutdown();
+#endif
+  }
 }
 
 void applyTargetPixels();
