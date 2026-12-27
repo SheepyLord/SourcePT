@@ -246,6 +246,12 @@ endif
 
 # The branch's BSP replay and host fixtures target the GMod x64 installation.
 if game == 'gmod' or (game == 'all' and cpu == 'x86_64')
+lua = find_program('luajit', 'lua', required: false, native: true)
+if lua.found()
+  test('Workshop character manifests and optional module loading', lua,
+    args: ['tests/workshop_characters.lua'], workdir: meson.project_source_root())
+endif
+
 # What the proxy finds of the engine's code in an installation's DLLs, without
 # starting the game (after a game update: tools/gmod_build_check.cpp).
 executable('gmod-build-check', 'tools/gmod_build_check.cpp', 'src/gmod_build.cpp', 'src/pe_module.cpp',

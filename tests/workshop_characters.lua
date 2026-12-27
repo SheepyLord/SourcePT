@@ -1,0 +1,78 @@
+-- Run with Lua 5.1+ or LuaJIT from the repository root. No game files needed.
+local base = "gmod/addon/sourcept/lua/"
+local packages = dofile(base .. "sourcept/character_packages.lua")
+local id, asset, hash = string.rep("a", 32), string.rep("b", 64), string.rep("c", 64)
+local manifest = "assets/" .. asset .. "/manifest.json"
+local model = "assets/" .. asset .. "/model.bin"
+local texture = "textures/" .. hash .. ".png"
+local function fixture()
+  local files = {}
+  for _, path in ipairs({manifest, model, texture}) do
+    files[path] = {size = 150, packed = 200, sha256 = hash}
+  end
+  return {
+    format = "mmdhl-package", version = 1, install = "workshop", id = id, title = "Test",
+    files = files, items = {
+      {kind = "character", asset = asset, name = "Test model", files = {manifest, model, texture},
+       settings = {spawn = {scaleMultiplier = 1.25}}},
+      {kind = "static", asset = hash, name = "Prop", files = {}}
+    }
+  }
+end
+
+local pack = fixture()
+local entries = packages.parse(id, pack)
+assert(entries[asset].name == "Test model" and entries[asset].scale == 1.25)
+assert(#entries[asset].files == 3 and entries[asset].files[3].path == manifest)
+assert(not entries[hash], "the picker only offers characters")
+assert(not next(packages.parse(".." .. id, pack)))
+assert(not next(packages.parse(id, "not an object")))
+local function reject(change)
+  local p = fixture()
+  change(p, p.items[1], p.files[texture])
+  assert(not next(packages.parse(id, p)), "accepted invalid character data")
+end
+reject(function(p) p.id = asset end)
+reject(function(p) p.version = 2 end)
+reject(function(p) p.install = "unknown" end)
+reject(function(_, item) item.kind = "static" end)
+reject(function(_, item) item.asset = hash end)
+reject(function(_, item) item.files = {manifest, texture} end)
+reject(function(_, item) item.files = {model, texture} end)
+reject(function(_, item) item.files[4] = texture end)
+reject(function(p) p.files[texture] = nil end)
+reject(function(_, _, f) f.sha256 = asset end)
+reject(function(_, _, f) f.packed = 4 end)
+reject(function(_, _, f) f.packed = f.size + 89 end)
+reject(function(_, _, f) f.size = 2 ^ 28 end)
+reject(function(_, _, f) f.size = 3.5 end)
+reject(function(p) p.files[model].sha256 = "../file" end)
+for _, path in ipairs({"../settings.cfg", "assets/" .. asset .. "/materials-v5.gma",
+                       "assets/" .. hash .. "/model.bin", "textures/sub/" .. hash .. ".png"}) do
+  reject(function(p, item, f)
+    p.files[path] = f
+    item.files[4] = path
+  end)
+end
+
+-- The autorun must not load native code at startup, on remote servers,
+-- or when the full Hotloader already owns the character runtime.
+local attempts, loaded = 0, nil
+CLIENT, SERVER = true, false
+function require() attempts = attempts + 1 error("module intentionally missing") end
+function include(name)
+  if name == "sourcept/character_packages.lua" then return packages end
+  assert(name == "sourcept/character_client.lua")
+  return function(c) loaded = c end
+end
+game = {SinglePlayer = function() return false end}
+dofile(base .. "autorun/sourcept_characters.lua")
+assert(not loaded and attempts == 0)
+game.SinglePlayer = function() return true end
+dofile(base .. "autorun/sourcept_characters.lua")
+assert(loaded and attempts == 0)
+mmdhl = {native = {}}
+assert(not loaded.open() and attempts == 0)
+mmdhl = nil
+assert(not loaded.open() and attempts == 1)
+print("Workshop character manifest, ownership and loading checks passed")

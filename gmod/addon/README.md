@@ -20,6 +20,46 @@ has: sphere (a spot light with a cone), rect, disk, cylinder, distant and dome.
 The lights exist only for players running SourcePT. On a server every such player sees them; others see the
 handles and no light.
 
+## Workshop characters
+
+The character picker runs in **single-player Sandbox on Windows x64**. It uses the character data in
+subscribed packs such as [Silver Palace](https://steamcommunity.com/sharedfiles/filedetails/?id=3842803164).
+It offers characters, including outfit variants. It leaves out static props, the importer, custom joint
+controllers, active ragdolls and damage effects. Players running the full Model Hotloader keep its own
+**External Models** tab.
+
+### One-time setup
+
+1. Close the game. Download the [Model Hotloader 2.4.1 Windows OpenGL/Remix archive](https://github.com/SheepyLord/Gmod-Model-Hotloader-with-Vulkan/releases/download/2.4.1/Model-Hotloader-2.4.1-e5af17c8-win64-opengl-remix.zip).
+2. In the archive's `GarrysMod` folder, copy the three files below into the **copy of Garry's Mod
+   that runs SourcePT**, keeping the same paths. They work together as a set. If you already have the
+   complete 2.4.1 native files, skip this step.
+
+   ```text
+   mmdhl_vanilla_runtime_win64.dll
+   garrysmod/lua/bin/gmcl_mmdhl_vanilla_win64.dll
+   garrysmod/lua/bin/gmsv_mmdhl_vanilla_win64.dll
+   ```
+
+3. Subscribe to a character pack and start a map. For a manual SourcePT install, put the
+   `sourcept` folder from this directory in `garrysmod/addons`. The launcher installs it with the proxy.
+
+The game downloads no native code for this feature. The picker does not need Hotloader's Workshop
+add-on, import worker, alternate renderer or active-ragdoll module. It uses the 2.4.1
+[engine profiles](https://github.com/SheepyLord/Gmod-Model-Hotloader-with-Vulkan/blob/0b6c99aa678ab0b208a81ea83dd27f78be0493cf/addon/lua/mmdhl/compatibility_policy.lua).
+
+### Using the picker
+
+Aim at open ground and choose **Q → Utilities → SourcePT → Workshop characters → Choose character**.
+The console command is `sourcept_characters`. Search by pack or character, select a row, then choose
+**Spawn ragdoll**, **Spawn NPC** or **Use as player model**. The NPC is a friendly Citizen.
+The checkbox switches NPC and player animations between the game's female and male animation sets.
+
+The first use verifies and prepares just that character under `garrysmod/data/mmd_hotloader`.
+Leave room for decoded models and generated materials. Ragdolls and NPCs support Sandbox undo.
+The player choice lasts through respawns on the current map. **Restore player model** switches back.
+The picker leaves the normal first-person view alone.
+
 ## For scripts
 
 The wrapper puts a `sourcept` table in the client's Lua state (`src/gmod_lua.cpp` lists its fields):

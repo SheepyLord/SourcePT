@@ -1245,6 +1245,45 @@ Read readPackage(const std::string &item, const std::wstring &path, Package &p, 
   return why.empty() ? Read::Valid : Read::Invalid;
 }
 
+// GMod's Lua file.Open can miss a deployed packet above 255 bytes even
+// when the shorter package manifest mounts. A data-only character add-on
+// has no scripts that can depend on its folder name. Use a stable shorter
+// folder only when needed, before collision and ownership checks. All
+// member names and hashes, and the paths visible to Lua, stay unchanged.
+void shortenModelFolder(const std::wstring &game, Root &root) {
+  const auto name = fold(root.path);
+  if (!root.addon || !startsWith(name, "garrysmod/addons/mmdhl_") || std::count(name.begin(), name.end(), '/') != 2)
+    return;
+  constexpr char packets[] = "data_static/mmdhl/files/";
+  constexpr char manifests[] = "data_static/mmdhl/packages/";
+  const auto folder = below(game, root.path);
+  bool longPacket = false, manifest = false;
+  for (const File &file : root.files) {
+    const auto key = fold(file.path);
+    if (key == "addon.json")
+      continue;
+    if (startsWith(key, packets) && endsWith(key, ".dat") &&
+        lowerHex64(key.substr(std::strlen(packets), key.size() - std::strlen(packets) - 4))) {
+      longPacket |= narrow(below(folder, file.path)).size() >= 256;
+    } else if (startsWith(key, manifests) && endsWith(key, ".json") && key.size() == std::strlen(manifests) + 37 &&
+               key.substr(std::strlen(manifests), 32).find_first_not_of("0123456789abcdef") == std::string::npos) {
+      manifest = true;
+    } else {
+      return;
+    }
+  }
+  if (!longPacket || !manifest)
+    return;
+  Sha256 sha;
+  sha.update(name.data(), name.size());
+  const auto digest = sha.hex();
+  const std::string shorter = "garrysmod/addons/mmdhl_" + digest.substr(0, 16);
+  if (!digest.empty() && shorter.size() < root.path.size()) {
+    say("%s: using %s so the game can open the character files", root.path.c_str(), shorter.c_str());
+    root.path = shorter;
+  }
+}
+
 // ---------------------------------------------------------------- the record of what was placed
 
 struct FileRecord {
@@ -1751,8 +1790,11 @@ public:
       // that something was placed from is (Steam may be replacing it).
       if (read == Read::Valid || read == Read::NotPackage || (read == Read::Unreadable && !placedFrom))
         scans[item] = {s.size, s.time, read == Read::Valid};
-      if (read == Read::Valid)
+      if (read == Read::Valid) {
+        for (Root &root : p.roots)
+          shortenModelFolder(o_.gameRoot, root);
         continue;
+      }
       packages_.pop_back();
       if (read == Read::NotPackage)
         continue;
