@@ -2,7 +2,7 @@
 #include "d3d_hooks.h"
 #include "diag.h"
 #include <bcrypt.h>
-#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -129,12 +129,22 @@ int main(int argc, char **argv) {
   deploy(o);
   require(contents(wall) == first && fs::exists(mod / "textures-1.usdz"), "legacy layout");
   o.setTextureReader = accept;
+  const HANDLE lock = CreateFileW((record.wstring() + L".lock").c_str(), GENERIC_WRITE | DELETE, 0, nullptr,
+                                  OPEN_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+  require(lock != INVALID_HANDLE_VALUE, "hold deployment lock");
+  std::thread firstClient([&] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    CloseHandle(lock);
+  });
   deploy(o);
+  firstClient.join();
   require(!fs::exists(wall) && !fs::exists(mod / "textures-1.usdz"), "upgrade retires known copies");
   require(contents(stage) == "stage 1" && contents(addon) == "lua" && fs::exists(mod / "other.usdz") &&
               fs::exists(mod / "textures-2.usdz"), "stages, Lua and unsupported packages stay loose");
   require(!read(mod.parent_path() / "outside.dds") && !read(addon) && !read(stage), "no unrelated paths");
   require(read(mod / "MAPS/Wall.DDS") == first.size() && read(nested) == inside.size(), "case and nested lookup");
+  const auto extended = "\\\\?\\" + wall.u8string();
+  require(reader.read(reader.userData, extended.c_str(), 0, nullptr, 0) == first.size(), "extended lookup");
   char data[8]{};
   require(!read(wall, first.size() - 1, data, 2) && !read(nested, UINT64_MAX, data, 4) &&
               !read(wall, 1, data, UINT64_MAX), "range boundaries");
@@ -172,19 +182,28 @@ int main(int argc, char **argv) {
               !read(nested), "no partial migration on failed hash");
   shutdown();
   write(gma, archive(second));
+  const auto edited = zip("maps/inside.dds", second);
+  write(mod / "textures-1.usdz", edited);
   deploy(o);
   require(contents(wall) == first && read(wall) == second.size(), "same-size loose edit wins");
+  require(read(nested) == second.size() && read(nested, 4, data, 1) == 1 && data[0] == 'b', "edited USDZ wins");
+  shutdown();
+  deploy(o);
+  require(read(nested) == second.size(), "unowned loose container still wins on next start");
   shutdown();
   o.setTextureReader = nullptr;
   deploy(o);
   deploy(o);
-  require(contents(wall) == first, "keep loose edit on downgrade and subsequent starts");
+  require(contents(wall) == first && contents(mod / "textures-1.usdz") == edited,
+          "keep loose edits on downgrade and subsequent starts");
   o.setTextureReader = accept;
   write(disabled, R"("addonnomount" { "1" "123" })");
   deploy(o);
-  require(contents(wall) == first && !read(wall) && !fs::exists(stage) && !fs::exists(addon), "disable keeps edit");
+  require(contents(wall) == first && contents(mod / "textures-1.usdz") == edited && !read(wall) &&
+              !fs::exists(stage) && !fs::exists(addon), "disable keeps edits");
   fs::remove(disabled);
   fs::remove(wall);
+  fs::remove(mod / "textures-1.usdz");
   write(gma, archive(first, false, true));
   deploy(o);
   require(contents(wall) == first && !read(wall), "create-only stays loose");
@@ -196,6 +215,21 @@ int main(int argc, char **argv) {
   write(gma, archive(second));
   deploy(o);
   require(contents(wall) == "mine" && !read(wall) && !fs::exists(stage), "unmanaged mod not claimed");
+  shutdown();
+  fs::remove(wall);
+  o.modsDir = L"\\\\?\\" + mod.parent_path().wstring();
+  o.setTextureReader = nullptr;
+  deploy(o);
+  const HANDLE busy = CreateFileW(wall.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+  require(busy != INVALID_HANDLE_VALUE, "locked texture");
+  o.setTextureReader = accept;
+  deploy(o);
+  require(fs::exists(wall) && read(wall) == second.size() && read(nested) == inside.size() &&
+              !fs::exists(mod / "textures-1.usdz"), "extended root and locked duplicate");
+  shutdown();
+  CloseHandle(busy);
+  deploy(o);
+  require(!fs::exists(wall) && read(wall) == second.size(), "retirement retried after unlock");
   shutdown();
   fs::remove_all(root);
   return 0;
