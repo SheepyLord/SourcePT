@@ -62,7 +62,31 @@ function P.parse(id, pack)
 end
 
 local folder = "data_static/mmdhl/packages/"
-function P.load(id)
+local locals = "sourcept/characters/"
+local function localEntry(asset)
+  if not hex(asset, 64) then return end
+  local base = "mmd_hotloader/assets/" .. asset .. "/"
+  local path = locals .. asset .. ".json"
+  if not file.Exists(path, "DATA") or file.Size(path, "DATA") > 4096 or
+      not file.Exists(base .. "manifest.json", "DATA") or not file.Exists(base .. "model.bin", "DATA") then return end
+  local row = util.JSONToTable(file.Read(path, "DATA") or "")
+  if type(row) ~= "table" or row.asset ~= asset then return end
+  return {asset = asset, package = "local", name = label(row.name, asset:sub(1, 12)),
+          title = "Local imports", scale = 1}
+end
+
+function P.remember(asset, name)
+  assert(hex(asset, 64), "Invalid import result")
+  file.CreateDir("sourcept/characters")
+  file.Write(locals .. asset .. ".json", util.TableToJSON({asset = asset, name = label(name, asset:sub(1, 12))}))
+  return assert(localEntry(asset), "Could not save the imported character")
+end
+
+function P.load(id, asset)
+  if id == "local" then
+    local entry = localEntry(asset)
+    return entry and {[asset] = entry} or {}
+  end
   if not hex(id, 32) then return {} end
   local stream = file.Open(folder .. id .. ".json", "rb", "GAME")
   if not stream then return {} end
@@ -75,6 +99,10 @@ end
 
 function P.list()
   local rows = {}
+  for _, name in ipairs(file.Find(locals .. "*.json", "DATA") or {}) do
+    local entry = localEntry(name:match("^([0-9a-f]+)%.json$"))
+    if entry then rows[#rows + 1] = entry end
+  end
   for _, name in ipairs(file.Find(folder .. "*.json", "GAME") or {}) do
     for _, entry in pairs(P.load(name:match("^([0-9a-f]+)%.json$"))) do
       rows[#rows + 1] = entry

@@ -3,51 +3,30 @@ return function(C)
   util.AddNetworkString("sourcept_character_pick")
   util.AddNetworkString("sourcept_character_ready")
   util.AddNetworkString("sourcept_character_result")
+  util.AddNetworkString("sourcept_character_host")
+
+  -- The worker checks for a real local server module before offering
+  -- file access. A local import can be the first action on a fresh map.
+  net.Receive("sourcept_character_host", function(_, ply)
+    if not game.SinglePlayer() or not ply:IsListenServerHost() then return end
+    local native, reason = C.open()
+    net.Start("sourcept_character_host")
+    net.WriteBool(native ~= nil)
+    net.WriteString(reason or "")
+    net.Send(ply)
+  end)
 
   local current, selection
-  local verified = {}
-  local function result(ply, ok, message, ent, rig)
+  local carriers = {}
+  local function result(ply, ok, message, ent, rig, token)
     if not IsValid(ply) then return end
     net.Start("sourcept_character_result")
+    net.WriteUInt(token or 0, 32)
     net.WriteBool(ok)
     net.WriteString(tostring(message):sub(1, 500))
     net.WriteUInt(IsValid(ent) and ent:EntIndex() or 0, 16)
     net.WriteString(rig or "")
     net.Send(ply)
-  end
-
-  -- A packet's destination, raw size and digest come from a local validated
-  -- manifest. The native transfer checks the decoded bytes before commit.
-  local function unpackModel(job)
-    local native = C.native
-    if verified[job.model.asset] then return end
-    local limit = SysTime() + .004
-    for _, f in ipairs(job.model.files) do
-      if native.CacheFile(f.path) then
-        assert(native.SharedFileMatches(f.path, f.size, f.sha), "Local model file differs: " .. f.path)
-      else
-        local path = "data_static/mmdhl/files/" .. f.sha .. ".dat"
-        job.stream = file.Open(path, "rb", "GAME")
-        assert(job.stream, "Missing model data. Check the installed pack and the length of the game path.")
-        assert(job.stream:Size() == f.packed, "Incomplete model packet")
-        job.transfer = assert(native.BeginSharedFile(f.path, f.size, f.sha, f.packed))
-        local offset = 0
-        while offset < f.packed do
-          local count = math.min(48 * 1024, f.packed - offset)
-          local data = job.stream:Read(count)
-          assert(data and #data == count, "Short model packet")
-          assert(native.AppendSharedChunk(job.transfer, offset, data))
-          offset = offset + count
-          if SysTime() >= limit then coroutine.yield() limit = SysTime() + .004 end
-        end
-        job.stream:Close()
-        job.stream = nil
-        assert(native.CommitSharedFile(job.transfer))
-        C.wait(native.PollSharedCommit, job.transfer)
-        job.transfer = nil
-      end
-      if SysTime() >= limit then coroutine.yield() limit = SysTime() + .004 end
-    end
   end
 
   -- Use the game's own animation sets. A mesh's bind pose can differ from
@@ -65,10 +44,8 @@ return function(C)
   local function prepare(job)
     local native = C.native
     local asset = job.model.asset
-    unpackModel(job)
     assert(native.RequestAsset(asset))
     C.wait(native.AssetReady, asset)
-    verified[asset] = true
     local options = {role = job.role, backend = "source", scaleMultiplier = job.model.scale}
     if job.role ~= "ragdoll" then
       local male, player = job.male, job.role == "player"
@@ -92,14 +69,26 @@ return function(C)
     return rig
   end
 
-  local function restore(ply)
+  local function restore(ply, token)
     if selection and selection.ply == ply and ply:GetModel() == selection.model then
       ply:SetModel(selection.previous)
       ply:SetupHands()
     end
     selection = nil
-    result(ply, true, "Restored player model", ply)
+    result(ply, true, "Restored player model", ply, nil, token)
   end
+
+  -- Sandbox copies an ordinary prop_ragdoll or npc_citizen. Reattach
+  -- only a matching, already prepared carrier from this map. Nothing in
+  -- the dupe is trusted to supply an asset path or a native model.
+  local modifier = "SourcePTCharacter"
+  duplicator.RegisterEntityModifier(modifier, function(ply, ent, data)
+    if not IsValid(ply) or not ply:IsListenServerHost() or not IsValid(ent) or type(data) ~= "table" then return end
+    local known = carriers[ent:GetModel()]
+    if not known or known.key ~= data.key or known.asset ~= data.asset or known.class ~= ent:GetClass() then return end
+    duplicator.StoreEntityModifier(ent, modifier, {key = known.key, asset = known.asset})
+    result(ply, true, "Copied character", ent, known.key)
+  end)
 
   -- Publish a model only after the client has the same assets and rig.
   local function spawn(job)
@@ -143,6 +132,8 @@ return function(C)
       assert(ent:GetPhysicsObjectCount() == 18, "Missing ragdoll collision bodies")
       gamemode.Call("PlayerSpawnedRagdoll", ply, rig.model, ent)
     end
+    carriers[rig.model] = {key = rig.key, asset = rig.asset, class = ent:GetClass()}
+    duplicator.StoreEntityModifier(ent, modifier, {key = rig.key, asset = rig.asset})
     ply:AddCleanup(group, ent)
     undo.Create(npc and "NPC" or "Ragdoll")
     undo.AddEntity(ent)
@@ -152,39 +143,41 @@ return function(C)
   end
 
   local function fail(job, reason)
-    if job.stream then job.stream:Close() end
-    if job.transfer then C.native.CancelSharedFile(job.transfer) end
     if IsValid(job.created) then job.created:Remove() end
     if current == job then current = nil end
-    result(job.ply, false, reason)
+    result(job.ply, false, reason, nil, nil, job.token)
   end
 
   net.Receive("sourcept_character_pick", function(_, ply)
     if not game.SinglePlayer() or not ply:IsListenServerHost() then return end
-    if current then return end
+    local token = net.ReadUInt(32)
+    if token == 0 then return end
+    local function reject(why) result(ply, false, why, nil, nil, token) end
+    if current then reject("Another character is still being prepared.") return end
     local choice = net.ReadUInt(2)
-    if choice == 0 then restore(ply) return end
+    if choice == 0 then restore(ply, token) return end
     local pack, id, male = net.ReadString(), net.ReadString(), net.ReadBool()
-    local entry = C.load(pack)[id]
-    if not entry then result(ply, false, "Character missing from this package") return end
+    local entry = C.load(pack, id)[id]
+    if not entry then reject("Character unavailable on this map") return end
     local native, reason = C.open()
-    if not native then result(ply, false, reason) return end
+    if not native then reject(reason) return end
     local trace = ply:GetEyeTrace()
     local pos = trace.HitPos + trace.HitNormal * 12
     if trace.HitSky or pos:DistToSqr(ply:GetShootPos()) > 512 * 512 then
       pos = ply:GetPos() + Angle(0, ply:EyeAngles().y, 0):Forward() * 96 + Vector(0, 0, 8)
     end
-    local job = {ply = ply, model = entry, role = C.roles[choice], male = male, position = pos,
+    local job = {token = token, ply = ply, model = entry, role = C.roles[choice], male = male, position = pos,
                  angles = Angle(0, (ply:GetPos() - pos):Angle().y + (choice == 1 and 180 or 0), 0)}
     current = job
     C.run(function() return prepare(job) end, function(ok, value)
       if not ok or not IsValid(ply) then fail(job, value) return end
       job.rig = value
       net.Start("sourcept_character_ready")
+      net.WriteUInt(token, 32)
       net.WriteString(id)
       net.WriteString(job.rig.key)
       net.Send(ply)
-      timer.Simple(125, function()
+      timer.Create("SourcePT.CharacterReply", 125, 1, function()
         if current == job then fail(job, "Timed out preparing the character") end
       end)
     end)
@@ -192,12 +185,14 @@ return function(C)
 
   net.Receive("sourcept_character_ready", function(_, ply)
     local job = current
-    if not job or ply ~= job.ply or not job.rig or net.ReadString() ~= job.rig.key then return end
+    if not job or ply ~= job.ply or not job.rig or net.ReadUInt(32) ~= job.token or
+        net.ReadString() ~= job.rig.key then return end
+    timer.Remove("SourcePT.CharacterReply")
     if not net.ReadBool() then fail(job, "Client could not prepare the model") return end
     local ok, ent = pcall(spawn, job)
     if not ok then fail(job, ent) return end
     current = nil
-    result(ply, true, job.model.name, ent, job.rig.key)
+    result(ply, true, job.model.name, ent, job.rig.key, job.token)
   end)
 
   hook.Add("PlayerSpawn", "SourcePT.CharacterRespawn", function(ply)
@@ -207,7 +202,7 @@ return function(C)
       if selection ~= chosen or not IsValid(ply) then return end
       ply:SetModel(chosen.model)
       ply:SetupHands()
-      result(ply, true, "Restored Workshop character", ply, chosen.key)
+      result(ply, true, "Restored character", ply, chosen.key)
     end)
   end)
 end

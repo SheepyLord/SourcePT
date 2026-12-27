@@ -33,6 +33,7 @@
 #include "texture_categories.h"
 #include "vb_origins.h"
 #ifdef PROXY_GAME_GMOD
+#include "character_pbr.h"
 #include "workshop_content.h"
 #endif
 #include <unordered_set>
@@ -2121,6 +2122,29 @@ remixapi_MaterialHandle materialFor(const void *texture, const engine_materials:
     d3d::noteSceneSample(texture); // stays a screen camera's (d3d::nativeTarget)
     return screenMaterial(slot, boundScreenLook(), g_drawModulation);
   }
+#ifdef PROXY_GAME_GMOD
+  // Explicit maps belong only to the selected character part. Reuse the
+  // normal variant cache so they expire with the source texture.
+  if (auto maps = characters::lookup(engine_materials::currentName()); maps && !maps->failed) {
+    std::lock_guard<std::recursive_mutex> lock(g_textureLock);
+    refreshPartialTexture(texture);
+    if (auto t = resolveTexture(texture)) {
+      const uint64_t hash = XXH3_64bits_withSeed(&maps->key, sizeof(maps->key), t->hash ^ uint64_t(nearest));
+      auto &variant = g_emissiveMaterials[hash];
+      variant.lastFrame = g_frame;
+      if (!variant.handle) {
+        variant.handle = characters::create(g_api, *maps, hash, t->hash, t->legacyHash, nearest);
+        if (variant.handle) {
+          t->emissive.push_back(hash);
+          ++g_stats.pbrCreated;
+        }
+      }
+      if (variant.handle)
+        return variant.handle;
+      g_emissiveMaterials.erase(hash);
+    }
+  }
+#endif
   const bool tinted = s.albedo[0] != 1 || s.albedo[1] != 1 || s.albedo[2] != 1;
   if (s.mode == Shading::Lit && !s.pbr.active && !tinted)
     return materialFor(texture, 0, nearest);

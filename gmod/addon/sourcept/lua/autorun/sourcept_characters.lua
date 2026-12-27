@@ -4,6 +4,9 @@ if SERVER then
   AddCSLuaFile()
   AddCSLuaFile("sourcept/character_packages.lua")
   AddCSLuaFile("sourcept/character_profiles.lua")
+  AddCSLuaFile("sourcept/character_cache.lua")
+  AddCSLuaFile("sourcept/character_import.lua")
+  AddCSLuaFile("sourcept/character_maps.lua")
   AddCSLuaFile("sourcept/character_client.lua")
 end
 if not game.SinglePlayer() then return end
@@ -19,8 +22,9 @@ function C.open()
   local ok, result = pcall(require, "mmdhl_vanilla")
   local native = ok and (mmdhl_native or result)
   if type(native) ~= "table" or not native.ConfigureCompatibility or not native.RequestRig or not native.CacheFile
-      or (CLIENT and not (native.SubmitPresentationMatrixBatch and native.SetMergedParts and native.SetStreamedSkinning))
-      or (SERVER and not (native.RequestCarrierFit and native.BeginSharedFile and native.PollSharedCommit)) then
+      or (CLIENT and not (native.SubmitPresentationMatrixBatch and native.SetMergedParts and native.SetStreamedSkinning
+                         and native.BeginSharedFile and native.PollSharedCommit and native.ForgetAssets))
+      or (SERVER and not native.RequestCarrierFit) then
     return nil, "Install the Model Hotloader 2.4.1 Windows client, server and runtime files first."
   end
   local configured, why = native.ConfigureCompatibility(util.TableToJSON(include("sourcept/character_profiles.lua")))
@@ -33,6 +37,7 @@ function C.open()
     native.SetGpuSkinning(false)
     native.SetStreamedSkinning(false)
     native.SetMergedParts(false)
+    native.SetSoftAlpha(true)
   end
   C.native = native
   return native
@@ -75,5 +80,8 @@ end
 if SERVER then
   include("sourcept/character_server.lua")(C)
 else
+  include("sourcept/character_cache.lua")(C)
+  include("sourcept/character_import.lua")(C)
+  include("sourcept/character_maps.lua")(C)
   include("sourcept/character_client.lua")(C)
 end

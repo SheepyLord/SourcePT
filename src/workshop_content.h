@@ -1,6 +1,7 @@
 #pragma once
 #include <string>
 #include <vector>
+#include <cstddef>
 
 // Workshop content packages: Remix mods (and the Lua add-ons that go with
 // them) that a subscribed Workshop item carries as a GMod native loader
@@ -57,5 +58,9 @@ struct Options {
 void deploy(const Options &options);
 // The add-on folders a session without a runtime hides, as recorded.
 std::vector<std::string> rtxOnlyAddons(const Options &options);
+
+// Main thread only. SHA-256 for one file in bounded Lua blocks. Returns
+// "pending", a digest after the last block or an empty string on failure.
+std::string characterDigest(const char *bytes, std::size_t count, bool first, bool last);
 
 } // namespace proxy::workshop

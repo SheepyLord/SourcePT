@@ -62,7 +62,7 @@ CLIENT, SERVER = true, false
 function require() attempts = attempts + 1 error("module intentionally missing") end
 function include(name)
   if name == "sourcept/character_packages.lua" then return packages end
-  assert(name == "sourcept/character_client.lua")
+  if name ~= "sourcept/character_client.lua" then return function() end end
   return function(c) loaded = c end
 end
 game = {SinglePlayer = function() return false end}
@@ -76,3 +76,73 @@ assert(not loaded.open() and attempts == 0)
 mmdhl = nil
 assert(not loaded.open() and attempts == 1)
 print("Workshop character manifest, ownership and loading checks passed")
+
+local C = {}
+dofile(base .. "sourcept/character_maps.lua")(C)
+local surfaces = {{base = "Textures/Body_D.png"}, {base = "body_base_color.dds"},
+                  {base = "Face.png"}, {base = "pants.png"}, {base = "unused.png"}}
+local plan = C.matchMaps(surfaces, {
+  {name = "body_NormalDX.dds"}, {name = "BODY_R.PNG"}, {name = "Body-metallic.tga"},
+  {name = "body_emissive.bmp"}, {name = "body_orm.png"}, {name = "Face_ORM.dds"},
+  {name = "face_n.exe"}, {name = "pants_normal.png"}, {name = "PANTS_N.dds"},
+  {name = "unused_n.png", folder = true}
+})
+assert(plan[1].normal.name == "body_NormalDX.dds" and plan[2].normal == plan[1].normal)
+assert(plan[1].roughness and plan[1].metallic and plan[1].emission and not plan[1].orm)
+assert(plan[3].orm and not plan[3].normal)
+assert(not plan[4] and not plan[5], "ignore ambiguous maps and directories")
+print("PBR folder matching, duplicate and packed channel checks passed")
+
+-- Replay overlapping replies without a renderer. The player-model respawn
+-- is unsolicited and a timed-out preparation may finish after a later pick.
+local handlers, hooks, incoming, sent, notices = {}, {}, {}, 0, 0
+local function read() return table.remove(incoming, 1) end
+net = {
+  Receive = function(name, fn) handlers[name] = fn end,
+  ReadUInt = read, ReadString = read, ReadBool = read,
+  Start = function() end, WriteUInt = function() end, WriteBool = function() end, WriteString = function() end,
+  SendToServer = function() sent = sent + 1 end
+}
+hook = {Add = function(event, _, fn) hooks[event] = fn end}
+concommand = {Add = function() end}
+notification = {Kill = function() notices = notices + 1 end, AddLegacy = function() end}
+local callback
+C.run = function(_, fn) callback = fn end
+dofile(base .. "sourcept/character_client.lua")(C)
+local ready, result = handlers.sourcept_character_ready, handlers.sourcept_character_result
+local function pending(request)
+  for n = 1, 32 do
+    local name, value = debug.getupvalue(ready, n)
+    if name == "busy" then
+      if request then debug.setupvalue(ready, n, request) end
+      return value
+    end
+  end
+  error("missing picker state")
+end
+local first, second = {asset = asset, token = 17}, {asset = asset, token = 18}
+pending(first)
+incoming = {17, asset, id}
+ready()
+assert(callback)
+incoming = {0, true, "respawn", 0, ""}
+result()
+assert(pending() == first and notices == 0, "respawn must leave a pending pick alone")
+incoming = {17, false, "timed out", 0, ""}
+result()
+assert(not pending() and notices == 1)
+callback(true, {})
+assert(sent == 0, "no stale acknowledgement after timeout")
+pending(second)
+callback(true, {})
+incoming = {17, true, "late success", 0, ""}
+result()
+assert(pending() == second and sent == 0 and notices == 1)
+incoming = {18, asset, id}
+ready()
+callback(true, {})
+assert(sent == 1)
+incoming = {18, true, "complete", 0, ""}
+result()
+assert(not pending() and notices == 2)
+print("Character request and respawn ordering passed")

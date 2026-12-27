@@ -35,7 +35,7 @@ Path tracing for Source games, powered by [OpenRemix](https://github.com/OpenRen
 - **Shader Passthrough**: Original DX9 shader-based effects are passed to the Path Traced image
 - Full mounting support for **Half-Life 2: RTX** and **Portal with RTX** for **Garry's Mod**, requires [RTXLauncher](https://github.com/Xenthio/RTXLauncher/releases)
 - [SheepyLord's Workshop PBR mods for Garry's Mod](https://github.com/SheepyLord/Gmod-Workshop-RTX-Remix/blob/main/docs/PACKAGE_FORMAT.md)
-- [Workshop characters in single-player Sandbox](gmod/addon/README.md#workshop-characters) for ragdolls, friendly NPCs and player models. Requires three optional Model Hotloader files.
+- [Workshop characters and local model imports](gmod/addon/README.md#workshop-characters) with PBR maps, ragdolls, friendly NPCs and player models in single-player Sandbox. Uses optional Model Hotloader files.
 
 ---
 ## Other Source Game Instructions

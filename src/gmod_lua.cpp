@@ -34,7 +34,9 @@
 #include "gmod_lua.h"
 
 #include "api_lights.h"
+#include "character_pbr.h"
 #include "diag.h"
+#include "workshop_content.h"
 
 #include <windows.h>
 
@@ -49,7 +51,7 @@ struct lua_State;
 using lua_CFunction = int (*)(lua_State *);
 constexpr int kGlobals = -10002; // LUA_GLOBALSINDEX
 constexpr int kTypeNil = 0, kTypeString = 4;
-constexpr double kVersion = 1;
+constexpr double kVersion = 2;
 
 struct Api {
   int (*gettop)(lua_State *);
@@ -161,6 +163,31 @@ int lightCount(lua_State *L) {
   return 1;
 }
 
+int characterDigest(lua_State *L) {
+  size_t n = 0;
+  const char *bytes = g_lua.tolstring(L, 1, &n);
+  try {
+    const auto result = workshop::characterDigest(bytes, n, g_lua.tonumber(L, 2) == 1, g_lua.tonumber(L, 3) == 1);
+    g_lua.pushstring(L, result.c_str());
+    return 1;
+  } catch (...) {
+    return 0;
+  }
+}
+
+// Name and content IDs only. The host builds every filename under DATA.
+int setCharacterMaps(lua_State *L) {
+  bool ok = false;
+  try {
+    if (g_lua.gettop(L) == 7)
+      ok = characters::set(text(L, 1), {text(L, 2), text(L, 3), text(L, 4), text(L, 5)},
+                           g_lua.tonumber(L, 6) == 1, g_lua.tonumber(L, 7) == 1);
+  } catch (...) {
+  }
+  g_lua.pushboolean(L, ok);
+  return 1;
+}
+
 // Run in the client's state each view: makes the table where there is none
 // (a new state: a map was loaded).
 int registerTable(lua_State *L) {
@@ -171,6 +198,7 @@ int registerTable(lua_State *L) {
   if (present)
     return 0;
   api_lights::clear(); // the last state's
+  characters::clear();
   g_lua.createtable(L, 0, 8);
   const auto function = [&](const char *name, lua_CFunction f) {
     g_lua.pushcclosure(L, f, 0);
@@ -180,6 +208,8 @@ int registerTable(lua_State *L) {
   function("RemoveLightRaw", removeLightRaw);
   function("ClearLights", clearLights);
   function("LightCount", lightCount);
+  function("CharacterDigest", characterDigest);
+  function("SetCharacterMaps", setCharacterMaps);
   g_lua.pushnumber(L, kVersion);
   g_lua.setfield(L, -2, "Version");
   g_lua.setfield(L, kGlobals, "sourcept");

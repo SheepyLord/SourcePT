@@ -1257,14 +1257,15 @@ void shortenModelFolder(const std::wstring &game, Root &root) {
   constexpr char packets[] = "data_static/mmdhl/files/";
   constexpr char manifests[] = "data_static/mmdhl/packages/";
   const auto folder = below(game, root.path);
-  bool longPacket = false, manifest = false;
+  size_t longest = 0;
+  bool manifest = false;
   for (const File &file : root.files) {
     const auto key = fold(file.path);
     if (key == "addon.json")
       continue;
     if (startsWith(key, packets) && endsWith(key, ".dat") &&
         lowerHex64(key.substr(std::strlen(packets), key.size() - std::strlen(packets) - 4))) {
-      longPacket |= narrow(below(folder, file.path)).size() >= 256;
+      longest = std::max(longest, narrow(below(folder, file.path)).size());
     } else if (startsWith(key, manifests) && endsWith(key, ".json") && key.size() == std::strlen(manifests) + 37 &&
                key.substr(std::strlen(manifests), 32).find_first_not_of("0123456789abcdef") == std::string::npos) {
       manifest = true;
@@ -1272,16 +1273,24 @@ void shortenModelFolder(const std::wstring &game, Root &root) {
       return;
     }
   }
-  if (!longPacket || !manifest)
+  if (longest < 256 || !manifest)
     return;
   Sha256 sha;
   sha.update(name.data(), name.size());
   const auto digest = sha.hex();
-  const std::string shorter = "garrysmod/addons/mmdhl_" + digest.substr(0, 16);
-  if (!digest.empty() && shorter.size() < root.path.size()) {
-    say("%s: using %s so the game can open the character files", root.path.c_str(), shorter.c_str());
-    root.path = shorter;
+  const std::string prefix = "garrysmod/addons/";
+  // Keep at least 40 bits of the folder's digest. If even that does not
+  // fit, leave the original root and its ownership record intact.
+  const size_t fixed = longest - name.size() + prefix.size();
+  if (digest.empty() || fixed + 10 >= 256) {
+    say("%s: character packets need a shorter game folder (%zu bytes with a compact name)",
+        root.path.c_str(), fixed + 10);
+    return;
   }
+  const auto compact = fixed + 22 < 256 ? "mmdhl_" + digest.substr(0, 16)
+                                        : digest.substr(0, std::min<size_t>(16, 255 - fixed));
+  root.path = prefix + compact;
+  say("%s: using %s for %zu-byte character paths", name.c_str(), root.path.c_str(), fixed + compact.size());
 }
 
 // ---------------------------------------------------------------- the record of what was placed
@@ -2497,6 +2506,21 @@ void deploy(const Options &options) {
   d.prepare();
   d.addons();
   d.mods();
+}
+
+// The single-player character importer feeds one file at a time, yielding
+// between blocks. No filesystem path or native handle crosses the Lua API.
+std::string characterDigest(const char *bytes, size_t count, bool first, bool last) {
+  static std::unique_ptr<Sha256> hash;
+  if (first)
+    hash = std::make_unique<Sha256>();
+  if (!hash || !hash->ok() || !bytes || !count || count > (1u << 20))
+    return {};
+  hash->update(bytes, count);
+  if (!last)
+    return hash->ok() ? "pending" : "";
+  auto done = std::move(hash);
+  return done->hex();
 }
 
 std::vector<std::string> rtxOnlyAddons(const Options &options) {

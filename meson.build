@@ -76,6 +76,7 @@ variants = {
     'sources': ['src/engine_hooks.cpp', 'src/remix_ui.cpp', 'src/engine_patches.cpp', 'src/engine_lights.cpp',
                 'src/engine_shadows.cpp', 'src/engine_nocull.cpp', 'src/engine_mirrors.cpp',
                 'src/workshop_content.cpp', 'src/gmod_build.cpp', 'src/pe_module.cpp', 'src/gmod_lua.cpp',
+                'src/character_pbr.cpp',
                 'src/gmod_turbo.cpp'],
     'def': 'shaderapidx9.def',
   },
@@ -251,6 +252,9 @@ if lua.found()
   test('Workshop character manifests and optional module loading', lua,
     args: ['tests/workshop_characters.lua'], workdir: meson.project_source_root())
 endif
+character_pbr_test = executable('character-pbr-test', 'tests/character_pbr.cpp', 'src/character_pbr.cpp',
+  cpp_args: cpp_args, include_directories: include_directories('src', remix_inc, 'deps/xxhash'), link_args: link_args)
+test('Character PBR map bindings and replacement keys', character_pbr_test)
 
 # What the proxy finds of the engine's code in an installation's DLLs, without
 # starting the game (after a game update: tools/gmod_build_check.cpp).
