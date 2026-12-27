@@ -6,7 +6,7 @@ return function(C)
   local prepared, active = {}, {}
   local panel, busy, sequence = nil, nil, 0
   local function message(text, ok)
-    print("[SourcePT characters] " .. text)
+    print("[SourcePT models] " .. text)
     notification.AddLegacy(text, ok and NOTIFY_GENERIC or NOTIFY_ERROR, 6)
   end
   C.message = message
@@ -33,7 +33,7 @@ return function(C)
       local source = Material(mat.path)
       local texture = source:GetTexture("$basetexture")
       assert(texture and not texture:IsError(), "Missing material " .. mat.path)
-      local id = "sourcept_character_" .. asset:sub(1, 16) .. "_" .. i
+      local id = C.materialName(asset, i)
       local function layer(suffix, blend, threshold)
         local instance = CreateMaterial(id .. suffix, "VertexLitGeneric", {
           ["$basetexture"] = texture:GetName(), ["$model"] = "1", ["$nocull"] = "1", ["$halflambert"] = "1",
@@ -193,11 +193,11 @@ return function(C)
     renderCharacters(true, depth, sky)
   end)
 
-  local function pick(entry, role, male)
-    if busy or C.importing then message("A character operation is already running.", true) return end
+  local function pick(entry, role, option, scale)
+    if busy or C.importing then message("Another model is still being prepared.", true) return end
     if not sourcept then message("Start Garry's Mod with SourcePT first.", false) return end
     if role ~= 0 then
-      if not entry then message("Choose a character first.", false) return end
+      if not entry then message("Choose a model first.", false) return end
       local native, reason = C.open()
       if not native then message(reason, false) return end
     end
@@ -209,6 +209,7 @@ return function(C)
     notification.AddProgress("SourcePT.Character", "Preparing " .. request.name)
     C.run(function()
       if role ~= 0 then C.install(request) end
+      if role == 4 then C.prepareProp(entry.asset) end
     end, function(ok, reason)
       if busy ~= request then return end
       if not ok then
@@ -220,26 +221,30 @@ return function(C)
       end
       net.Start("sourcept_character_pick")
       net.WriteUInt(request.token, 32)
-      net.WriteUInt(role, 2)
+      net.WriteUInt(role, 3)
       if role ~= 0 then
         net.WriteString(entry.package)
         net.WriteString(entry.asset)
-        net.WriteBool(male)
+        if role == 4 then net.WriteUInt(math.floor(scale * 100 + .5), 14) end
+        net.WriteBool(option)
       end
       net.SendToServer()
     end)
   end
 
-  local function show(selectedId)
-    if not isstring(selectedId) then selectedId = nil end
+  local function show(prop, selectedId)
     if type(mmdhl) == "table" and mmdhl.native then
       message("Use External Models in Model Hotloader.", true)
       return
     end
-    if IsValid(panel) then panel:MakePopup() return end
-    local rows = C.list()
+    if IsValid(panel) then
+      if panel.props == prop then panel:MakePopup() return end
+      panel:Close()
+    end
+    local rows = C.list(prop and "static" or "character")
     panel = vgui.Create("DFrame")
-    panel:SetTitle("SourcePT characters")
+    panel.props = prop
+    panel:SetTitle(prop and "SourcePT props" or "SourcePT characters")
     panel:SetSize(math.min(ScrW() - 32, 720), math.min(ScrH() - 32, 570))
     panel:Center()
     panel:SetSizable(true)
@@ -247,14 +252,24 @@ return function(C)
     panel:SetMinHeight(280)
     panel:MakePopup()
 
-    local hint = panel:Add("DLabel")
-    hint:Dock(TOP)
-    hint:DockMargin(6, 6, 6, 8)
-    hint:SetText(#rows == 0 and "Import a local model or subscribe to a character pack and restart the game."
-        or "Aim at the floor before opening this window. The first use prepares the selected character.")
+    local header = panel:Add("DPanel")
+    header:Dock(TOP)
+    header:DockMargin(0, 3, 0, 6)
+    header:SetTall(28)
+    header:SetPaintBackground(false)
+    local switch = header:Add("DButton")
+    switch:Dock(RIGHT)
+    switch:SetWide(138)
+    switch:SetText(prop and "Show characters" or "Show props")
+    switch.DoClick = function() show(not prop) end
+    local hint = header:Add("DLabel")
+    hint:Dock(FILL)
+    hint:DockMargin(5, 0, 0, 0)
+    hint:SetText(prop and "Aim at a surface. Workshop props use the pack's collision."
+        or "Aim at open ground. Select a character or import one below.")
     local search = panel:Add("DTextEntry")
     search:Dock(TOP)
-    search:SetPlaceholderText("Search by character, pack or local import")
+    search:SetPlaceholderText("Search by name, pack or local import")
     local imports = panel:Add("DPanel")
     imports:Dock(BOTTOM)
     imports:DockMargin(0, 6, 0, 0)
@@ -264,18 +279,47 @@ return function(C)
     buttons:Dock(BOTTOM)
     buttons:SetTall(34)
     buttons:SetPaintBackground(false)
-    local male = panel:Add("DCheckBoxLabel")
-    male:Dock(BOTTOM)
-    male:DockMargin(4, 6, 0, 6)
-    male:SetText("Use male NPC and player animations")
+    local options = panel:Add("DPanel")
+    options:Dock(BOTTOM)
+    options:DockMargin(4, 6, 0, 6)
+    options:SetPaintBackground(false)
+    options:SetTall(prop and 28 or 20)
+    local option = options:Add("DCheckBoxLabel")
+    option:Dock(LEFT)
+    option:SetWide(prop and 130 or 275)
+    option:SetText(prop and "Spawn frozen" or "Use male NPC and player animations")
+    local size, detailed
+    if prop then
+      size = options:Add("DNumSlider")
+      size:Dock(FILL)
+      size:DockMargin(24, 0, 0, 0)
+      size:SetText("Scale")
+      size:SetMinMax(.05, 20)
+      size:SetDecimals(2)
+      size:SetDefaultValue(1)
+      size:SetValue(1)
+      detailed = imports:Add("DCheckBoxLabel")
+      detailed:Dock(RIGHT)
+      detailed:DockMargin(6, 7, 0, 0)
+      detailed:SetWide(202)
+      detailed:SetText("Detailed collision (CoACD)")
+      detailed:SetTooltip("For new local imports only. Uses up to 16 convex hulls and takes longer.")
+    end
     local list = panel:Add("DListView")
     list:Dock(FILL)
     list:DockMargin(0, 6, 0, 0)
     list:SetMultiSelect(false)
-    list:AddColumn("Character")
+    list:AddColumn(prop and "Prop" or "Character")
     list:AddColumn("Source")
+    if prop then list:AddColumn("Collision"):SetFixedWidth(135) end
     local selected
-    function list:OnRowSelected(_, line) selected = line.character end
+    function list:OnRowSelected(_, line)
+      selected = line.character
+      if prop then
+        size:SetMinMax(math.min(.05, selected.scale), math.max(20, selected.scale))
+        size:SetValue(selected.scale)
+      end
+    end
     local function filter()
       selected = nil
       list:Clear()
@@ -283,6 +327,7 @@ return function(C)
       for _, entry in ipairs(rows) do
         if (entry.name .. " " .. entry.title):lower():find(query, 1, true) then
           local line = list:AddLine(entry.name, entry.title)
+          if prop then line:SetColumnText(3, entry.files and "Packaged" or entry.collision) end
           line.character = entry
           if selectedId == entry.asset and entry.package == "local" then list:SelectItem(line) end
         end
@@ -293,19 +338,23 @@ return function(C)
     local import = imports:Add("DButton")
     import:Dock(LEFT)
     import:SetWide(166)
-    import:SetText("Import local model...")
+    import:SetText(prop and "Import local prop..." or "Import local model...")
     import.DoClick = function()
       if busy or C.importing then return end
       if not sourcept or not sourcept.SetCharacterMaps then message("Update the SourcePT proxy first.", false) return end
       C.importing = true
+      local useCoACD = prop and detailed:GetChecked()
       panel:Close()
       C.importModel(function(ok, entry)
         C.importing = false
         notification.Kill("SourcePT.Character")
         if not ok then message(tostring(entry), false)
-        elseif entry then message("Imported " .. entry.name .. ". Choose PBR maps to add textures.", true) end
-        show(ok and entry and entry.asset)
-      end)
+        elseif entry then
+          message("Imported " .. entry.name .. (prop and " - " .. entry.collision or ". Choose PBR maps to add textures."), true)
+          if entry.warning then message(entry.warning, false) end
+        end
+        show(prop, ok and entry and entry.asset)
+      end, prop, useCoACD)
     end
     local maps = imports:Add("DButton")
     maps:Dock(LEFT)
@@ -314,14 +363,33 @@ return function(C)
     maps:SetText("PBR maps...")
     maps.DoClick = function()
       if busy or C.importing then return end
-      if not selected then message("Choose a character first.", false) return end
+      if not selected then message("Choose a model first.", false) return end
       if not selected.files then
         local entry = selected
         panel:Close()
-        C.editMaps(entry, function() show(entry.asset) end)
+        local function back() show(prop, entry.asset) end
+        if not prop then C.editMaps(entry, back) return end
+        C.importing = true
+        C.progress("Reading prop materials")
+        C.run(function()
+          assert(C.open())
+          return C.propMaterials(entry.asset)
+        end, function(ok, info)
+          C.importing = false
+          notification.Kill("SourcePT.Character")
+          if not ok then message(tostring(info), false) back() return end
+          C.editMaps(entry, back, info)
+        end)
       else
         message("This Workshop pack supplies its PBR through OpenRemix. Local imports have their own map editor.", true)
       end
+    end
+    if prop then
+      local spawn = buttons:Add("DButton")
+      spawn:Dock(FILL)
+      spawn:SetText("Spawn prop")
+      spawn.DoClick = function() pick(selected, 4, option:GetChecked(), size:GetValue()) end
+      return
     end
     local note = imports:Add("DLabel")
     note:Dock(FILL)
@@ -335,16 +403,18 @@ return function(C)
       local btn = buttons:Add("DButton")
       btn:Dock(LEFT)
       btn:SetText(label)
-      btn.DoClick = function() pick(selected, i % 4, male:GetChecked()) end
+      btn.DoClick = function() pick(selected, i % 4, option:GetChecked()) end
     end
   end
 
-  concommand.Add("sourcept_characters", show)
+  concommand.Add("sourcept_characters", function() show(false) end)
+  concommand.Add("sourcept_props", function() show(true) end)
   hook.Add("PopulateToolMenu", "SourcePT.Characters", function()
-    spawnmenu.AddToolMenuOption("Utilities", "SourcePT", "SourcePTCharacters", "Workshop characters", "", "",
+    spawnmenu.AddToolMenuOption("Utilities", "SourcePT", "SourcePTCharacters", "Workshop models", "", "",
       function(menu)
         menu:Button("Choose or import a character", "sourcept_characters")
-        menu:Help("Spawn a ragdoll or a friendly Citizen, wear a character, or import a local model and PBR maps.")
+        menu:Button("Choose or import a prop", "sourcept_props")
+        menu:Help("Use Workshop packs or local models with PBR maps. Local props can use detailed CoACD collision.")
       end)
   end)
 end

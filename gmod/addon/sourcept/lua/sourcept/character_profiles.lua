@@ -1,5 +1,6 @@
 --[[
 Model Hotloader 2.4.1, addon/lua/mmdhl/compatibility_policy.lua (0b6c99aa678a).
+The prop entity and renderer adapt the same release's static prop conventions.
 
 MIT License
 

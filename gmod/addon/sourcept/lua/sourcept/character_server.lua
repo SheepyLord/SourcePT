@@ -1,4 +1,4 @@
--- Server side of the single-player Workshop character picker.
+-- Server side of the single-player model picker.
 return function(C)
   util.AddNetworkString("sourcept_character_pick")
   util.AddNetworkString("sourcept_character_ready")
@@ -153,15 +153,35 @@ return function(C)
     local token = net.ReadUInt(32)
     if token == 0 then return end
     local function reject(why) result(ply, false, why, nil, nil, token) end
-    if current then reject("Another character is still being prepared.") return end
-    local choice = net.ReadUInt(2)
+    if current then reject("Another model is still being prepared.") return end
+    local choice = net.ReadUInt(3)
     if choice == 0 then restore(ply, token) return end
-    local pack, id, male = net.ReadString(), net.ReadString(), net.ReadBool()
-    local entry = C.load(pack, id)[id]
-    if not entry then reject("Character unavailable on this map") return end
+    if not C.roles[choice] then reject("Invalid model action") return end
+    local prop = C.roles[choice] == "prop"
+    local pack, id = net.ReadString(), net.ReadString()
+    local entry = C.load(pack, id, prop and "static" or "character")[id]
+    if not entry then reject("Model unavailable on this map") return end
     local native, reason = C.open()
     if not native then reject(reason) return end
     local trace = ply:GetEyeTrace()
+    if prop then
+      if not trace.Hit or trace.HitSky or trace.HitPos:DistToSqr(ply:GetShootPos()) > 4096 * 4096 then
+        reject("Aim at a nearby surface before spawning a prop")
+        return
+      end
+      local job = {token = token, ply = ply, model = entry, scale = net.ReadUInt(14) / 100,
+                   frozen = net.ReadBool(), position = trace.HitPos, normal = trace.HitNormal,
+                   angles = Angle(0, ply:EyeAngles().y - 90, 0)}
+      current = job
+      C.run(function() return C.spawnProp(job) end, function(ok, value)
+        if native.PropRelease then native.PropRelease(id) end
+        if not ok then fail(job, value) return end
+        current = nil
+        result(ply, true, entry.name, nil, nil, token)
+      end)
+      return
+    end
+    local male = net.ReadBool()
     local pos = trace.HitPos + trace.HitNormal * 12
     if trace.HitSky or pos:DistToSqr(ply:GetShootPos()) > 512 * 512 then
       pos = ply:GetPos() + Angle(0, ply:EyeAngles().y, 0):Forward() * 96 + Vector(0, 0, 8)

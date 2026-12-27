@@ -99,8 +99,10 @@ return function(C)
 
   function C.install(job)
     local model = job.model
-    if not model.files or checked[model.asset] == model.package then return end
-    assert(sourcept.CharacterDigest, "Update the SourcePT proxy alongside the character picker.")
+    if not model.files then return end
+    local key = model.kind .. ":" .. model.asset
+    if checked[key] == model.package then return end
+    assert(sourcept.CharacterDigest, "Update the SourcePT proxy alongside the model picker.")
     job.limit = SysTime() + .004
     local pending, repair = {}, false
     for _, f in ipairs(model.files) do
@@ -112,8 +114,8 @@ return function(C)
       end
       pace(job)
     end
-    if repair then
-      assert(not checked[model.asset], "Restart the map before updating a character in use.")
+    if repair and model.kind == "character" then
+      assert(not checked[key], "Restart the map before updating a character in use.")
       assert(C.native.ForgetAssets(util.TableToJSON({model.asset})))
       C.preserve(job, root .. "assets/" .. model.asset .. "/materials-v5.gma")
       local fits = root .. "fits/"
@@ -122,10 +124,12 @@ return function(C)
       end
     end
     for _, item in ipairs(pending) do transfer(job, item.file, item.replace) end
-    -- RequestAsset verifies the assembled model, source hash and textures
-    -- off the game thread before the server receives the asset ID.
-    assert(C.native.RequestAsset(model.asset))
-    C.wait(C.native.AssetReady, model.asset)
-    checked[model.asset] = model.package
+    -- PropRequest checks the entire .gmdl (including textures) when the
+    -- client prepares the prop. A character spans several separate files.
+    if model.kind == "character" then
+      assert(C.native.RequestAsset(model.asset))
+      C.wait(C.native.AssetReady, model.asset)
+    end
+    checked[key] = model.package
   end
 end

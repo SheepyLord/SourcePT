@@ -249,7 +249,7 @@ endif
 if game == 'gmod' or (game == 'all' and cpu == 'x86_64')
 lua = find_program('luajit', 'lua', required: false, native: true)
 if lua.found()
-  test('Workshop character manifests and optional module loading', lua,
+  test('Workshop models, prop imports and PBR map recovery', lua,
     args: ['tests/workshop_characters.lua'], workdir: meson.project_source_root())
 endif
 character_pbr_test = executable('character-pbr-test', 'tests/character_pbr.cpp', 'src/character_pbr.cpp',

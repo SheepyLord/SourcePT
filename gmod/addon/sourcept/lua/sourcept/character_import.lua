@@ -46,22 +46,37 @@ return function(C)
       end
       if status.stage ~= job.stage then
         job.stage = status.stage
-        C.progress(job.stage or "Importing character", status.progress)
+        C.progress(job.stage or "Importing model", status.progress)
       end
     end
   end
 
-  function C.importModel(done)
+  function C.importModel(done, prop, detailed)
     local job = {}
     C.run(function()
       local native = C.worker()
-      C.progress("Choose a character in the model picker")
-      local choice = poll(job, assert(native.Browse()))
+      C.progress(prop and "Choose a prop in the model picker" or "Choose a character in the model picker")
+      local choice = poll(job, assert(native.Browse(prop and "static" or nil)))
       if not choice then return end
       assert(choice.state == "selected" and type(choice.source) == "string", "No model selected")
-      local imported = poll(job, assert(native.BeginImport(choice.source, '{"kind":"character"}')))
+      local options = prop and {kind = "static", axis = "auto", collision = detailed and "balanced" or "hull"}
+          or {kind = "character"}
+      local imported = poll(job, assert(native.BeginImport(choice.source, util.TableToJSON(options))))
       if not imported then return end
       assert(imported.state == "complete", "Import did not finish")
+      if prop then
+        assert(imported.kind == "static" and imported.info, "Expected a static prop")
+        local info = imported.info
+        local coacd = info.collision_method == "coacd"
+        local hulls = info.collision_hulls
+        local label = coacd and ("CoACD (" .. hulls .. (hulls == 1 and " hull)" or " hulls)")) or "Single hull"
+        local entry = C.remember(imported.asset, info.name or choice.filename, "static", label)
+        if detailed and not coacd then
+          entry.warning = "CoACD could not build detailed collision. Using a single hull."
+          for _, warning in ipairs(info.warnings or {}) do print("[SourcePT props] " .. warning) end
+        end
+        return entry
+      end
       if imported.fit and not imported.fit.ok then
         error("This character needs manual bone assignment in the full Model Hotloader. " ..
               tostring(imported.fit.error or ""):sub(1, 130))
@@ -78,7 +93,7 @@ return function(C)
   function C.chooseMaps(job, folder)
     local native = C.worker()
     local request = {requester = "SourcePT", script = "sourcept/character_import.lua", language = "en",
-        purpose = "Import surface maps for the selected character", folder = folder,
+        purpose = "Import surface maps for the selected model", folder = folder,
         title = folder and "Choose a PBR texture folder" or "Choose a PBR map"}
     if not folder then request.filters = {{"Texture maps", "*.dds;*.png;*.jpg;*.jpeg;*.tga;*.bmp"}} end
     if hook.Run("MMDHLCanAccessUserFile", "SourcePT", table.Copy(request)) == false then

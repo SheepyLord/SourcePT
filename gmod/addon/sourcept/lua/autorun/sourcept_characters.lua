@@ -8,11 +8,13 @@ if SERVER then
   AddCSLuaFile("sourcept/character_import.lua")
   AddCSLuaFile("sourcept/character_maps.lua")
   AddCSLuaFile("sourcept/character_client.lua")
+  AddCSLuaFile("sourcept/prop.lua")
+  AddCSLuaFile("sourcept/prop_render.lua")
 end
 if not game.SinglePlayer() then return end
 
 local C = include("sourcept/character_packages.lua")
-C.roles = {"ragdoll", "citizen", "player"}
+C.roles = {"ragdoll", "citizen", "player", "prop"}
 
 -- The optional native runtime is installed by the player. Nothing executable
 -- is loaded from a content pack. Leave the full add-on in charge if present.
@@ -59,7 +61,7 @@ function C.wait(poll, ...)
     local done, reason = poll(...)
     assert(done ~= nil, reason or "Model preparation failed")
     if done then return done end
-    assert(SysTime() < deadline, "Timed out preparing the character")
+    assert(SysTime() < deadline, "Timed out preparing the model")
     coroutine.yield()
   end
 end
@@ -77,6 +79,7 @@ function C.run(work, finished)
   end)
 end
 
+include("sourcept/prop.lua")(C)
 if SERVER then
   include("sourcept/character_server.lua")(C)
 else

@@ -1,4 +1,4 @@
--- Local map assignments are per character and material slot. The renderer
+-- Local map assignments are per model and material slot. The renderer
 -- gets only content IDs. Names are labels for the picker, never paths.
 return function(C)
   local channels = {"normal", "roughness", "metallic", "emission", "orm"}
@@ -75,9 +75,11 @@ return function(C)
     file.Write(path(id), text)
     assert(file.Size(path(id), "DATA") == #text, "Could not save PBR assignments")
   end
+  -- Both mesh renderers share the proxy's restricted material namespace.
+  function C.materialName(id, i) return "sourcept_character_" .. id:sub(1, 16) .. "_" .. i end
   local function register(id, i, maps)
     local function key(map) return map and map.hash or "" end
-    local name = "sourcept_character_" .. id:sub(1, 16) .. "_" .. i
+    local name = C.materialName(id, i)
     return sourcept.SetCharacterMaps(name, key(maps.normal), key(maps.orm or maps.roughness),
         key(maps.orm or maps.metallic), key(maps.emission), maps.openGL and 1 or 0, maps.orm and 1 or 0)
   end
@@ -134,10 +136,12 @@ return function(C)
     end)
   end
 
-  function C.editMaps(entry, back)
-    local fileName = "mmd_hotloader/assets/" .. entry.asset .. "/manifest.json"
-    local size = file.Size(fileName, "DATA")
-    local model = size > 0 and size <= 64 * 1024 * 1024 and util.JSONToTable(file.Read(fileName, "DATA") or "", true)
+  function C.editMaps(entry, back, model)
+    if entry.kind == "character" then
+      local fileName = "mmd_hotloader/assets/" .. entry.asset .. "/manifest.json"
+      local size = file.Size(fileName, "DATA")
+      model = size > 0 and size <= 64 * 1024 * 1024 and util.JSONToTable(file.Read(fileName, "DATA") or "", true)
+    end
     if not model or type(model.materials) ~= "table" or #model.materials == 0 then
       C.message("Reimport the model to restore its material list.", false)
       back()

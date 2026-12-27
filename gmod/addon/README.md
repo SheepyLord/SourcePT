@@ -20,12 +20,14 @@ has: sphere (a spot light with a cone), rect, disk, cylinder, distant and dome.
 The lights exist only for players running SourcePT. On a server every such player sees them; others see the
 handles and no light.
 
-## Workshop characters
+<a id="workshop-characters"></a>
 
-The character picker runs in **single-player Sandbox on Windows x64**. It uses the character data in
-subscribed packs such as [Silver Palace](https://steamcommunity.com/sharedfiles/filedetails/?id=3842803164).
-It can also import local character models and their PBR maps. It leaves out static props, custom joint
-controllers, active ragdolls and damage effects. If you run the full Model Hotloader, use its **External Models** tab.
+## Workshop characters and props
+
+The model picker runs in **single-player Sandbox on Windows x64**. Use characters and props from
+subscribed Model Hotloader packs such as [Silver Palace](https://steamcommunity.com/sharedfiles/filedetails/?id=3842803164)
+or import local models with PBR maps. The picker leaves out custom joint controllers, active ragdolls and
+damage effects. If you run the full Model Hotloader, use its **External Models** tab.
 
 ### One-time setup
 
@@ -41,7 +43,7 @@ controllers, active ragdolls and damage effects. If you run the full Model Hotlo
    ```
 
 3. **For local imports**, also copy the following two files from that same archive. The import worker
-   runs in its own process and needs the runtime beside it. Workshop characters need only the three
+   runs in its own process and needs the runtime beside it. Workshop models need only the three
    files above.
 
    ```text
@@ -49,7 +51,12 @@ controllers, active ragdolls and damage effects. If you run the full Model Hotlo
    garrysmod/lua/bin/mmdhl_vanilla_runtime_win64.dll
    ```
 
-4. Start a map with the matching SourcePT proxy and add-on. For a manual install, put the
+4. **For detailed collision on local props**, copy `garrysmod/lua/bin/mmdhl_vanilla_coacd.dll`
+   from the same archive beside the worker. [CoACD](https://github.com/SarahWeiii/CoACD/blob/main/LICENSE)
+   is MIT licensed. This build uses the Microsoft Visual C++ x64 Redistributable (`VCOMP140.dll`).
+   Keep the archive's license notices if you redistribute its binaries.
+
+5. Start a map with the matching SourcePT proxy and add-on. For a manual install, put the
    `sourcept` folder from this directory in `garrysmod/addons`. The launcher installs it with the proxy.
 
 The game downloads no native code for this feature. The picker does not need Hotloader's Workshop
@@ -58,24 +65,36 @@ add-on, alternate renderer or active-ragdoll module. It uses the 2.4.1
 
 ### Using the picker
 
-Aim at open ground and choose **Q → Utilities → SourcePT → Workshop characters → Choose or import a character**.
-The console command is `sourcept_characters`. Search by pack or character, select a row, then choose
-**Spawn ragdoll**, **Spawn NPC** or **Use as player model**. The NPC is a friendly Citizen.
-The checkbox switches NPC and player animations between the game's female and male animation sets.
+Aim at a clear surface, then open **Q → Utilities → SourcePT → Workshop models**. Choose the character
+or prop button. Search by name or pack and select a row. The first use verifies and prepares the selected
+model under `garrysmod/data/mmd_hotloader`. Leave room for decoded models and generated materials.
 
-The first use verifies and prepares just that character under `garrysmod/data/mmd_hotloader`.
-Leave room for decoded models and generated materials. Ragdolls and NPCs support Sandbox undo.
-The player choice lasts through respawns on the current map. **Restore player model** switches back.
-The picker leaves the normal first-person view alone.
+- **Characters** (`sourcept_characters`) can spawn as a ragdoll or a friendly Citizen, or become the
+  player model. The checkbox switches NPC and player animations between the game's female and male sets.
+  Your choice survives respawns on this map. **Restore player model** switches back. The picker leaves
+  the normal first-person view alone.
+- **Props** (`sourcept_props`) use **Scale**, **Spawn frozen** and **Spawn prop**. A weapon imported
+  as a prop is a physical object. You can pick it up with the physics gun. Workshop props use the
+  collision geometry supplied in the pack, including multi-hull shapes. They need no local CoACD install.
+  If a very thin single hull fails in VPhysics, the picker tries a slightly thicker box.
+
+Ragdolls, NPCs and props support Sandbox Undo and cleanup. To paste a duplicate, first spawn its model
+on the current map. A dupe cannot install or import an asset.
 
 ### Importing local models and PBR maps
 
-1. Choose **Import local model**. Use the Windows picker to select a PMX, PMD, VRM or a rigged FBX,
-   glTF/GLB or DAE character. Keep its original textures with it. The worker uses automatic bone matching.
-   Models that need manual bone assignment require the full Hotloader.
+1. Keep the original textures with your model and use the Windows file picker.
+   - **Import local model** in the character view accepts PMX, PMD, VRM and rigged FBX, glTF/GLB or
+     DAE characters. Models that need manual bone assignment require the full Hotloader.
+   - **Import local prop** accepts OBJ, FBX, glTF/GLB, PMX and supported Blender meshes. Blender scenes
+     import as one prop. For older files that the worker cannot read, export a GLB or OBJ first.
+     By default the worker builds one convex hull. For concave shapes, tick **Detailed collision (CoACD)**
+     before importing. The worker can build up to 16 hulls. If unavailable or unsuccessful it falls back
+     to one hull and the picker reports it. This option applies only to new imports.
 2. Find the new row under **Local imports** and choose **PBR maps**. The model supplies its own
    base textures. **Match a PBR folder** reads matching images directly inside the folder you choose.
-   For `body_D.png` or `body_basecolor.png`, these are example filenames.
+   Match a character's base texture (for example `body_D.png`) or a prop's material name (for example
+   `body`) using the following filenames.
 
    | Map | Example | Channel |
    | --- | --- | --- |
@@ -92,7 +111,9 @@ The picker leaves the normal first-person view alone.
 The picker supports DDS, PNG, JPEG, BMP and true-colour TGA images up to 256 MiB each, subject to
 OpenRemix's decoder limits. The player chooses the model and each folder or individual image.
 Map copies and assignments stay under `garrysmod/data/sourcept/character_pbr`, so the source folder
-does not have to remain available. The picker reads the local list under `garrysmod/data/sourcept/characters`.
+does not have to remain available. Select a damaged image again to repair it. Existing unmatched bytes
+are kept in a dated backup. Local entries live in `garrysmod/data/sourcept/characters` and
+`garrysmod/data/sourcept/props`.
 Workshop PBR uses the pack's own USD files automatically, including when a local model shares a
 texture that a mod replaces.
 
