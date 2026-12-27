@@ -146,3 +146,68 @@ incoming = {18, true, "complete", 0, ""}
 result()
 assert(not pending() and notices == 2)
 print("Character request and respawn ordering passed")
+
+-- A missing image in one slot cannot hide valid assignments in later slots.
+local installed, warnings = {}, 0
+local maps = {part_1 = {normal = {name = "missing.png", hash = asset}},
+              part_2 = {roughness = {name = "Bracket_R.png", hash = hash}}}
+util = {JSONToTable = function() return maps end, TableToJSON = function() return "{}" end}
+file = {Exists = function() return true end, Size = function() return 1 end, Read = function() return "{}" end}
+sourcept = {SetCharacterMaps = function(name, normal, roughness)
+  installed[name] = roughness
+  return normal ~= asset
+end}
+C.message = function() warnings = warnings + 1 end
+C.applyMaps(asset, 2)
+assert(warnings == 1 and installed["sourcept_character_" .. asset:sub(1, 16) .. "_2"] == hash)
+
+-- Exercise the importer's content-addressed cache with a fake filesystem.
+-- A failed rename must restore the original and close every open handle.
+dofile(base .. "sourcept/character_cache.lua")(C)
+dofile(base .. "sourcept/character_import.lua")(C)
+local png = "\137PNG\r\n\26\nimage"
+local target = "sourcept/character_pbr/" .. hash .. ".dat"
+function SysTime() return 0 end
+C.native = {FileAccessRead = function() return 1 end, FileAccessRelease = function() end}
+C.wait = function() return png end
+C.progress = function() end
+sourcept.CharacterDigest = function(data) return data == png and hash or asset end
+local function cacheTest(old, fail)
+  local fs, handles = {[target] = old}, 0
+  file = {
+    CreateDir = function() end, Exists = function(path) return fs[path] ~= nil end,
+    Size = function(path) return #fs[path] end, Delete = function(path) fs[path] = nil end,
+    Rename = function(a, b)
+      if fail and a:find("import%-") then return false end
+      assert(not fs[b] and fs[a])
+      fs[b], fs[a] = fs[a], nil
+      return true
+    end,
+    Open = function(path)
+      handles = handles + 1
+      return {Write = function(_, bytes) fs[path] = bytes end, Read = function() return fs[path] end,
+              Size = function() return #fs[path] end, Close = function() handles = handles - 1 end}
+    end
+  }
+  local job = {item = {handle = 1}}
+  local task = coroutine.create(function() return C.importMap(job, {name = "test.png", size = #png}) end)
+  local ok, result
+  repeat ok, result = coroutine.resume(task) until coroutine.status(task) == "dead"
+  C.finishMaps(job)
+  assert(handles == 0 and ok ~= fail and fs[target] == (fail and old or png))
+  if ok then assert(result.hash == hash) end
+  local backups = 0
+  for path, data in pairs(fs) do
+    if path ~= target then
+      assert(path:sub(1, #target) == target and data == old)
+      backups = backups + 1
+    end
+  end
+  assert(backups == (not fail and old and old ~= png and 1 or 0))
+end
+cacheTest(nil, false)
+cacheTest(png, false)
+cacheTest(png:sub(1, -2) .. "X", false)
+cacheTest("truncated", false)
+cacheTest("damaged", true)
+print("Independent material slots, map reuse, repair and rollback passed")

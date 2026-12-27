@@ -12,11 +12,11 @@ return function(C)
     end
   end
 
-  local function matches(job, f, size)
-    if size ~= f.size then return false end
-    job.stream = assert(file.Open(root .. f.path, "rb", "DATA"), "Cannot read " .. f.path)
-    local pos, digest = 0
-    while pos < size do
+  function C.matches(job, path, size, expected)
+    job.limit = job.limit or SysTime() + .004
+    job.stream = assert(file.Open(path, "rb", "DATA"), "Cannot read " .. path)
+    local length, pos, digest = job.stream:Size(), 0
+    while length == size and pos < size do
       local count = math.min(size - pos, 512 * 1024)
       local bytes = job.stream:Read(count)
       assert(bytes and #bytes == count, "Short read from model cache")
@@ -27,19 +27,20 @@ return function(C)
     end
     job.stream:Close()
     job.stream = nil
-    return digest == f.sha
+    return length == size and digest == expected
   end
 
   -- Keep prior files beside their originals. Never replace an existing backup.
-  local function preserve(job, path)
+  function C.preserve(job, path)
     if not file.Exists(path, "DATA") then return end
     local backup = path .. ".spt-" .. os.time() .. ".dat"
     assert(not file.Exists(backup, "DATA") and file.Rename(path, backup),
            "Cannot set aside " .. path .. ". Close any game using it and retry.")
+    job.saved = job.saved or {}
     job.saved[#job.saved + 1] = {path, backup}
   end
 
-  -- GMod does not permit renaming a .bin. Keep a byte-for-byte backup
+  -- GMod restricts which file types can be renamed. Keep a byte-for-byte backup
   -- before letting the native decoder atomically replace a damaged file.
   local function backup(job, path)
     local destination = path .. ".spt-" .. os.time() .. ".dat"
@@ -100,12 +101,12 @@ return function(C)
     local model = job.model
     if not model.files or checked[model.asset] == model.package then return end
     assert(sourcept.CharacterDigest, "Update the SourcePT proxy alongside the character picker.")
-    job.limit, job.saved = SysTime() + .004, {}
+    job.limit = SysTime() + .004
     local pending, repair = {}, false
     for _, f in ipairs(model.files) do
       local size, why = C.native.CacheFile(f.path)
       if size == nil and why then error(why) end
-      if not matches(job, f, size) then
+      if size ~= f.size or not C.matches(job, root .. f.path, f.size, f.sha) then
         pending[#pending + 1] = {file = f, replace = size ~= nil}
         repair = repair or size ~= nil
       end
@@ -114,10 +115,10 @@ return function(C)
     if repair then
       assert(not checked[model.asset], "Restart the map before updating a character in use.")
       assert(C.native.ForgetAssets(util.TableToJSON({model.asset})))
-      preserve(job, root .. "assets/" .. model.asset .. "/materials-v5.gma")
+      C.preserve(job, root .. "assets/" .. model.asset .. "/materials-v5.gma")
       local fits = root .. "fits/"
       for _, name in ipairs(file.Find(fits .. "*-" .. model.asset .. ".json", "DATA") or {}) do
-        if name:match("^g%d+%-%x+%-" .. model.asset .. "%.json$") then preserve(job, fits .. name) end
+        if name:match("^g%d+%-%x+%-" .. model.asset .. "%.json$") then C.preserve(job, fits .. name) end
       end
     end
     for _, item in ipairs(pending) do transfer(job, item.file, item.replace) end

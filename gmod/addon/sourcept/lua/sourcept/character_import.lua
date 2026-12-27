@@ -143,10 +143,12 @@ return function(C)
     job.stream = nil
     assert(file.Size(temp, "DATA") == item.size, "Texture cache write failed")
     local destination = folder .. digest .. ".dat"
-    if file.Exists(destination, "DATA") then
-      assert(file.Size(destination, "DATA") == item.size, "Another file occupies this texture's name")
+    if file.Exists(destination, "DATA") and C.matches(job, destination, item.size, digest) then
       file.Delete(temp)
     else
+      -- Reselecting a damaged image repairs its cache entry. Keep the old
+      -- bytes and restore them on failure, including failed final renames.
+      C.preserve(job, destination)
       assert(file.Rename(temp, destination), "Could not save the texture")
     end
     job.temp = nil
@@ -154,7 +156,7 @@ return function(C)
   end
 
   function C.finishMaps(job)
-    if job.stream then job.stream:Close() end
+    C.releaseTransfer(job)
     if job.temp then file.Delete(job.temp) end
     if job.id then C.native.FileAccessCancel(job.id) end
     if job.item then C.native.FileAccessRelease(job.item.handle) end

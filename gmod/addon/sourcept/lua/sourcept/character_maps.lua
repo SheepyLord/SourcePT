@@ -83,13 +83,12 @@ return function(C)
   end
   function C.applyMaps(id, count)
     local data = load(id)
+    local missing = false
     for i = 1, count do
       local maps = data["part_" .. i]
-      if maps and not register(id, i, maps) then
-        C.message("A saved PBR map is missing. Choose it again in PBR maps.", false)
-        return
-      end
+      if maps and not register(id, i, maps) then missing = true end
     end
+    if missing then C.message("A saved PBR map is missing. Choose it again in PBR maps.", false) end
   end
 
   -- Load only chosen files. A folder scan reuses a texture shared by
