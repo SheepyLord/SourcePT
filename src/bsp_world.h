@@ -56,6 +56,14 @@ float textureLuminance(const std::string &name);
 // A texture's mean colour and alpha as stored (0..1; sRGB values for colour
 // textures), from its VTF. False for a missing file or a format not read.
 bool textureMeanColor(const std::string &name, float rgba[4]);
+// Whether a $selfillummask material's glow only stands in for ambient light: a
+// mask of one value throughout and a dim $selfillumtint. Portal 2's container
+// ride has every wall and piece of furniture so ("[0.025 0.025 0.025]" under a
+// flat grey or white mask), against the black of an unlit model. A light has a
+// mask that says where it is, or is bright. Such a surface is path traced as
+// lit: its glow showed instead of the room's light (all of it, under a white
+// mask), and every triangle of the moving container was a light.
+bool ambientSelfIllumination(const std::string &mask, const float tint[3], float maskScale);
 // A texture's largest mip (first frame) as RGBA8, R in the lowest byte, from
 // its VTF. False for a missing file or a format not read.
 bool textureRgba(const std::string &name, uint32_t &width, uint32_t &height, std::vector<uint8_t> &rgba);
@@ -253,6 +261,14 @@ remixapi_MaterialHandle refractMaterial(const char *materialName);
 // below. (The engine keeps no such parameter on a LightmappedGeneric one, so
 // the file is read; once per name.) Render thread.
 bool waterBottomMaterial(const char *materialName);
+// Whether a material (as the material system names it) is one the map's own
+// water faces have here: a translucent body in place of the engine's draws of
+// them. Render thread.
+bool providesWater(const char *materialName);
+// The black surface of Source's Black shader, for an engine draw with it
+// (`shader`: the bound material's); null for other shaders, and before a map
+// is read. Render thread.
+remixapi_MaterialHandle blackMaterial(const char *shader);
 // The rate (texture coordinates a second) at which a material's TextureScroll
 // proxy moves the texture transform `variable` ("$texture2transform"), by its
 // VMT. False without one. (A fast one wraps between frames: not measurable
