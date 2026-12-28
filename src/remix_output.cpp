@@ -3901,6 +3901,41 @@ void freeModelViewImage(uint64_t id) {
     g_api.FreeUITexture(id);
 }
 
+void drawScreenFade(const float color[4], bool modulate) {
+  if (!g_ready || !g_displayWidth || !g_displayHeight)
+    return;
+  const float alpha = std::clamp(color[3], 0.0f, 1.0f);
+  uint32_t packed = 0; // R in the low byte
+  for (int c = 0; c < 4; ++c) {
+    float value = std::clamp(color[c], 0.0f, 1.0f);
+    if (modulate)
+      value = c < 3 ? 1 + (value - 1) * alpha : 1;
+    packed |= uint32_t(std::lround(value * 255)) << (8 * c);
+  }
+  if (modulate ? packed == 0xffffffff : packed >> 24 == 0)
+    return; // changes nothing
+  const uint32_t base = uint32_t(g_uiVertices.size());
+  const float width = float(g_displayWidth), height = float(g_displayHeight);
+  const float corners[4][2] = {{0, 0}, {width, 0}, {width, height}, {0, height}};
+  for (const auto &corner : corners) {
+    remixapi_UIVertex v = {};
+    v.x = corner[0], v.y = corner[1];
+    v.color = packed;
+    g_uiVertices.push_back(v);
+  }
+  remixapi_UIDrawCommand command = {};
+  if (modulate) // ZERO, SRC_COLOR
+    command.flags = REMIXAPI_UI_NATIVE_CUSTOM_BLEND | 0u << REMIXAPI_UI_NATIVE_SRC_BLEND_SHIFT |
+                    2u << REMIXAPI_UI_NATIVE_DST_BLEND_SHIFT;
+  command.indexCount = 6;
+  command.indexOffset = uint32_t(g_uiIndices.size());
+  for (uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u})
+    g_uiIndices.push_back(base + i);
+  g_uiCommands.push_back(command);
+  g_uiCommandMasks.push_back({-1, false});
+  ++g_stats.uiDraws;
+}
+
 void drawModelViewImage(uint64_t id, float x0, float y0, float x1, float y1) {
   if (!g_ready || !g_displayWidth || !g_displayHeight)
     return;
@@ -6547,7 +6582,16 @@ bool submitParticles(const Draw &d, ParticleKind kind, uint64_t viewKey, const f
   bool premultiplied = false, built = false;
   remixapi_MeshHandle mesh = nullptr;
   const bool additive = d.blend && d.dstBlend == D3DBLEND_ONE;
-  const bool traced = traceBlended && d.blend && !additive;
+  // A rope (SplineRope: its shader builds the strip along the curve) is an
+  // opaque thing in the scene, not a sprite: traced and lit. Rasterized over
+  // the picture it was in front of the glass before it. Its vertex colours
+  // are the engine's light on it, and are left out.
+#if defined(PROXY_GAME_SDK2013SP_X32) // its ropes are Cable draws (onDraw)
+  const bool rope = false;
+#else
+  const bool rope = kind == kParticleExpanded && !d.blend && bound.known && nameStarts(bound.shader, "splinerope");
+#endif
+  const bool traced = rope || (traceBlended && d.blend && !additive);
   const bool spritecard = nameStarts(bound.shader, "spritecard");
   // dst x src (x 2): the frame buffer multiplied.
   const bool multiplies = d.blend && d.blendOp == D3DBLENDOP_ADD &&
@@ -6741,6 +6785,17 @@ bool submitParticles(const Draw &d, ParticleKind kind, uint64_t viewKey, const f
       std::memcpy(out.normal, normal, sizeof(out.normal));
       std::memcpy(out.texcoord, expanded[v].uv, sizeof(out.texcoord));
       out.color = expanded[v].color;
+      if (rope) { // long: the eye's direction at each vertex, the strip facing it all along
+        float toEye[3], squared = 0;
+        for (int c = 0; c < 3; ++c) {
+          toEye[c] = eye[c] - expanded[v].position[c];
+          squared += toEye[c] * toEye[c];
+        }
+        if (squared > 1e-12f)
+          for (int c = 0; c < 3; ++c)
+            out.normal[c] = toEye[c] / std::sqrt(squared);
+        out.color = 0xffffffff;
+      }
       if (spriteVertices) { // remixapi_MeshInfoSpriteVerticesEXT: instead of a normal, and in the padding
         const particles::SpriteVertex &sprite = sprites[v];
         std::memcpy(out.normal, sprite.frame, sizeof(out.normal));
@@ -6819,7 +6874,14 @@ bool submitParticles(const Draw &d, ParticleKind kind, uint64_t viewKey, const f
     Shading shading;
     if (traced) {
 #else
-    if (traced) {
+    if (rope) {
+      // Lit, its picture by name: the shader samples a normal map too.
+      inst.blend.textureColorOperation = inst.blend.textureAlphaOperation = 1; // the texture alone
+      inst.material = materialForName(engine_materials::current().base, nearest);
+      if (!inst.material && d.texture0)
+        inst.material = materialFor(d.texture0, 0, nearest);
+      ++(inst.material ? g_stats.cableDraws : g_stats.cableNoBase);
+    } else if (traced) {
       Shading shading;
 #endif
       shading.mode = Shading::Unlit;
