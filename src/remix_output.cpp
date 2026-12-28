@@ -137,6 +137,8 @@ struct Stats {
   // Particle draws lit by the traced scene (REMIXAPI_SPRITE_LIT_EXT), and
   // those left unlit because they glow by themselves (glowingParticle).
   std::atomic<uint32_t> particleLit{0}, particleGlowing{0};
+  // Additive particle draws blended in linear light (REMIXAPI_SPRITE_LINEAR_ADD_EXT).
+  std::atomic<uint32_t> particleLinear{0};
   // Particle draws that light the scene, and the lights made of them.
   std::atomic<uint32_t> particleLightDraws{0}, particleLights{0};
   // Candidates that made none: too weak, too young, a light beside them.
@@ -6444,6 +6446,10 @@ void dumpParticleDraw(const Draw &d, ParticleKind kind, const char *outcome, con
           spriteFlags & REMIXAPI_SPRITE_MODULATE_EXT
               ? (spriteFlags & REMIXAPI_SPRITE_MODULATE_FADE_EXT ? " modulate, fading to neutral" : " modulate")
               : "");
+  if (spriteFlags & REMIXAPI_SPRITE_LINEAR_ADD_EXT)
+    fprintf(f, " added in linear light");
+  if (d.samplerStates)
+    fprintf(f, " | sampler 0 sRGB read %u, target sRGB write %u", unsigned(d.samplerStates[0][D3DSAMP_SRGBTEXTURE]), unsigned(d.srgbWrite));
   if (spriteFlags & REMIXAPI_SPRITE_SOFT_DEPTH_EXT)
     fprintf(f, " soft depth over %.3f units of view depth, removed between depths %.2f and %.2f (%s)", spriteSoft[0],
             spriteSoft[1], spriteSoft[2],
@@ -7001,6 +7007,25 @@ bool submitParticles(const Draw &d, ParticleKind kind, uint64_t viewKey, const f
     inst.depthWrite = d.zWrite && !d.blend;
     // The engine draws the view model in the first tenth of the depth range.
     inst.viewModelDepth = inst.rasterOnly && d.viewport.MinZ == 0 && d.viewport.MaxZ > 0 && d.viewport.MaxZ < 0.11f;
+    // The engine blends in linear light where it writes sRGB; the runtime
+    // blends an overlay's display values, in which the many faint additive
+    // layers of the gun's glow are all but lost on its dark parts. Where the
+    // runtime has it (REMIXAPI_SPRITE_LINEAR_ADD_EXT) those are added as the
+    // engine adds them; the world's effects keep the look they have.
+    // OPENREMIX_PROXY_PARTICLES_LINEAR=0: none, 2: every additive particle.
+    static const int linearParticles = [] {
+      char v[8] = {};
+      const int wanted = GetEnvironmentVariableA("OPENREMIX_PROXY_PARTICLES_LINEAR", v, sizeof(v)) ? atoi(v) : 1;
+      const auto supported = reinterpret_cast<PFN_remixapi_SpriteLinearAddSupportedEXT>(
+          reinterpret_cast<void *>(GetProcAddress(game::runtimeModule(), "remixapi_SpriteLinearAddSupportedEXT")));
+      return supported && supported() == REMIXAPI_ERROR_CODE_SUCCESS ? wanted : 0;
+    }();
+    if (linearParticles && inst.rasterOnly && additive && d.blendOp == D3DBLENDOP_ADD && d.srgbWrite &&
+        (inst.viewModelDepth || linearParticles >= 2)) {
+      spriteFlags |= REMIXAPI_SPRITE_LINEAR_ADD_EXT;
+      inst.spriteFlags = spriteFlags;
+      ++g_stats.particleLinear;
+    }
     if (!marks) {
       outcome = kParticleStencil;
       break;
@@ -14885,6 +14910,8 @@ void dumpStatistics(FILE *out) {
           g_stats.particleLit.exchange(0) / f);
   fprintf(out, "   alpha-blended particle draws per frame left unlit (they glow by themselves: $addself, overbright): %.1f\n",
           g_stats.particleGlowing.exchange(0) / f);
+  fprintf(out, "   additive particle draws per frame blended in linear light (OPENREMIX_PROXY_PARTICLES_LINEAR): %.1f\n",
+          g_stats.particleLinear.exchange(0) / f);
   fprintf(out, "   ParticleSphere (smoke) draws per frame, coloured by their vertices: %.1f\n",
           g_stats.particleSphere.exchange(0) / f);
   fprintf(out, "   cable (rope) back passes left out per frame: %.1f\n", g_stats.cableBack.exchange(0) / f);
