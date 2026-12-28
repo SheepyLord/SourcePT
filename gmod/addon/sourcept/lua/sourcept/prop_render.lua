@@ -3,10 +3,40 @@
 return function(C, ENT)
   local cache = {}
 
+  function C.propTexturePath(hash)
+    assert(type(hash) == "string" and #hash == 64 and not hash:find("[^a-f0-9]"), "Invalid prop texture")
+    return "mmd_hotloader/static/textures/" .. hash .. ".png"
+  end
+
+  -- Hotloader 2.4.1 may reuse a same-size PNG. Set stale files aside
+  -- together, then ask the verified bundle to extract them again once.
+  local function verifyTextures(id, info, job)
+    local images, repair = job.images, {}
+    for _, m in ipairs(info.materials) do
+      for _, field in ipairs({"base_texture", "normal_texture"}) do
+        local hash = m[field]
+        if hash and hash ~= "" then
+          local path = C.propTexturePath(hash)
+          local valid, why = C.checkImage(images, path, hash, 2^31)
+          assert(valid ~= nil, why)
+          if not valid then repair[path] = hash end
+        end
+      end
+    end
+    if not next(repair) then return info end
+    for path in pairs(repair) do C.preserve(job, path) end
+    assert(C.native.PropRelease(id))
+    info = C.propInfo(id)
+    for path, hash in pairs(repair) do
+      images[path] = nil
+      assert(C.checkImage(images, path, hash, 2^31), "Could not restore a prop texture")
+    end
+    return info
+  end
+
   local function texture(hash)
     if not hash or hash == "" then return end
-    assert(#hash == 64 and not hash:find("[^a-f0-9]"), "Invalid prop texture")
-    local path = "../data/mmd_hotloader/static/textures/" .. hash .. ".png"
+    local path = "../data/" .. C.propTexturePath(hash)
     local tex = Material(path, "smooth mips noclamp"):GetTexture("$basetexture")
     assert(tex and not tex:IsError(), "Could not load a prop texture")
     return tex
@@ -29,8 +59,8 @@ return function(C, ENT)
     return mat
   end
 
-  local function build(id, entry)
-    local info = C.propInfo(id)
+  local function build(id, entry, job)
+    local info = verifyTextures(id, C.propInfo(id), job)
     local mats, deadline = {}, SysTime() + .003
     local function pace()
       if SysTime() >= deadline then
@@ -56,8 +86,12 @@ return function(C, ENT)
       piece.mesh:BuildFromTriangles(vertices)
       pace()
     end
-    C.applyMaps(id, #info.materials)
-    entry.pivot, entry.half = C.propBounds(id, 1)
+    C.applyMaps(id, #info.materials, info.materials, job.images)
+    -- The native coordinate limit applies at the queried scale. Keep the
+    -- shared mesh in model units even for far-off pivots usable only when small.
+    local minimum = .01
+    local pivot, half = C.propBounds(id, minimum)
+    entry.pivot, entry.half = pivot / minimum, half / minimum
     entry.offset = C.propVector(info.render_origin) - entry.pivot
     entry.mins = C.propVector(info.mins) - entry.pivot
     entry.maxs = C.propVector(info.maxs) - entry.pivot
@@ -79,13 +113,15 @@ return function(C, ENT)
     if not entry then
       entry = {solid = {}, blend = {}, users = 0}
       cache[id] = entry
-      local thread = coroutine.create(function() build(id, entry) end)
+      local job = {images = {}}
+      local thread = coroutine.create(function() build(id, entry, job) end)
       local name = "SourcePT.Prop." .. id
       hook.Add("Think", name, function()
         local ok, why = coroutine.resume(thread)
         if not ok then entry.error = tostring(why) end
         if coroutine.status(thread) == "dead" then
           hook.Remove("Think", name)
+          C.releaseTransfer(job)
           entry.last = RealTime()
         end
       end)

@@ -77,26 +77,48 @@ return function(C)
   end
   -- Both mesh renderers share the proxy's restricted material namespace.
   function C.materialName(id, i) return "sourcept_character_" .. id:sub(1, 16) .. "_" .. i end
-  local function register(id, i, maps)
+  local function register(id, i, maps, images, material)
+    -- OpenRemix caches live textures by path. Reject damaged bytes before
+    -- the first bind so a repaired file can use the same content ID.
+    for _, role in ipairs(channels) do
+      local map = maps[role]
+      if map and not C.checkImage(images, "sourcept/character_pbr/" .. map.hash .. ".dat",
+                                  map.hash, 256 * 1024 * 1024) then return false end
+    end
     local function key(map) return map and map.hash or "" end
     local name = C.materialName(id, i)
-    return sourcept.SetCharacterMaps(name, key(maps.normal), key(maps.orm or maps.roughness),
-        key(maps.orm or maps.metallic), key(maps.emission), maps.openGL and 1 or 0, maps.orm and 1 or 0)
+    -- Generated PNGs have no VTF for SourcePT's usual lookup. Use the
+    -- verified Hotloader normal directly unless the player chose another.
+    local normal = key(maps.normal)
+    local prop = normal == "" and material and material.normal_texture
+    if prop and prop ~= "" then
+      if not C.checkImage(images, C.propTexturePath(prop), prop, 2^31) then return false end
+      normal = prop
+    end
+    return sourcept.SetCharacterMaps(name, normal, key(maps.orm or maps.roughness),
+        key(maps.orm or maps.metallic), key(maps.emission), maps.openGL and 1 or 0, maps.orm and 1 or 0,
+        prop and prop ~= "" and 1 or 0)
   end
-  function C.applyMaps(id, count)
-    local data = load(id)
+  function C.applyMaps(id, count, props, images, data)
+    data = data or load(id)
+    images = images or {}
     local missing = false
     for i = 1, count do
       local maps = data["part_" .. i]
-      if maps and not register(id, i, maps) then missing = true end
+      local mat = props and props[i]
+      local hasNormal = mat and mat.normal_texture and mat.normal_texture ~= ""
+      if (maps or hasNormal) and not register(id, i, maps or {}, images, mat) then
+        missing = true
+        if maps and hasNormal then register(id, i, {}, images, mat) end
+      end
     end
-    if missing then C.message("A saved PBR map is missing. Choose it again in PBR maps.", false) end
+    if missing then C.message("A saved PBR map is missing or damaged. Choose it again in PBR maps.", false) end
   end
 
   -- Load only chosen files. A folder scan reuses a texture shared by
   -- several parts and commits the assignments together.
   local function readMaps(entry, materials, current, selected, channel, completed)
-    if C.importing then return end
+    if C.modelBusy() then return end
     C.importing = true
     C.progress("Choose PBR textures in the file picker")
     local job = {}
@@ -122,9 +144,7 @@ return function(C)
         result[key] = part
       end
       save(entry.asset, result)
-      for i in pairs(plan) do
-        assert(register(entry.asset, i, result["part_" .. i]), "Cannot bind the local maps. Reopen the model and retry.")
-      end
+      C.applyMaps(entry.asset, #materials, entry.kind == "static" and materials, nil, result)
       C.message("Imported " .. count .. " PBR map(s) for " .. entry.name, true)
       return result
     end, function(ok, result)
@@ -177,21 +197,29 @@ return function(C)
     list:AddColumn("Material")
     list:AddColumn("Base texture")
     list:AddColumn("Maps"):SetFixedWidth(78)
+    local refresh
     local function assign(fn)
-      if C.importing then return end
-      local key = "part_" .. slot
+      if C.modelBusy() then return end
+      local i, key = slot, "part_" .. slot
       local part = table.Copy(data[key] or {})
       fn(part)
-      if register(entry.asset, slot, part) then
+      C.importing = true
+      frame:SetMouseInputEnabled(false)
+      C.run(function()
+        local mat = entry.kind == "static" and materials[i]
+        assert(register(entry.asset, i, part, {}, mat), "Could not update this map. Check the cached images.")
         data[key] = part
         save(entry.asset, data)
-      else
-        C.message("Could not update this map. Check the cached images.", false)
-      end
+      end, function(ok, why)
+        C.importing = false
+        if not ok then C.message(tostring(why), false) end
+        if not IsValid(frame) then back() return end
+        frame:SetMouseInputEnabled(true)
+        refresh()
+      end)
     end
-    local refresh
     local function start(role)
-      if C.importing then return end
+      if C.modelBusy() then return end
       frame:SetMouseInputEnabled(false)
       readMaps(entry, materials, data, slot, role, function(updated)
         data = updated
@@ -216,7 +244,7 @@ return function(C)
       clear:Dock(RIGHT)
       clear:SetWide(65)
       clear:SetText("Clear")
-      clear.DoClick = function() assign(function(part) part[role] = nil end) refresh() end
+      clear.DoClick = function() assign(function(part) part[role] = nil end) end
       local value = row:Add("DLabel")
       value:Dock(FILL)
       value:DockMargin(10, 0, 4, 0)

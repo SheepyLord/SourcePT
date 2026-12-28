@@ -149,8 +149,7 @@ return function(C)
       assert(#data == count, "Image changed during import")
       if offset == 0 then assert(image(item.name, data), "Unsupported image format") end
       job.stream:Write(data)
-      digest = sourcept.CharacterDigest(data, offset == 0 and 1 or 0, offset + count == item.size and 1 or 0)
-      assert(digest and digest ~= "", "Cannot hash this map")
+      digest = C.digest(job, data, offset == 0, offset + count == item.size)
       offset = offset + count
       coroutine.yield()
     end

@@ -179,9 +179,11 @@ int characterDigest(lua_State *L) {
 int setCharacterMaps(lua_State *L) {
   bool ok = false;
   try {
-    if (g_lua.gettop(L) == 7)
+    const int args = g_lua.gettop(L);
+    if (args == 7 || args == 8)
       ok = characters::set(text(L, 1), {text(L, 2), text(L, 3), text(L, 4), text(L, 5)},
-                           g_lua.tonumber(L, 6) == 1, g_lua.tonumber(L, 7) == 1);
+                           g_lua.tonumber(L, 6) == 1, g_lua.tonumber(L, 7) == 1,
+                           args == 8 && g_lua.tonumber(L, 8) == 1);
   } catch (...) {
   }
   g_lua.pushboolean(L, ok);

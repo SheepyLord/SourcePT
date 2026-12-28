@@ -136,7 +136,37 @@ net = {
   Start = function() end, WriteUInt = function() end, WriteBool = function() end, WriteString = function() end,
   SendToServer = function() sent = sent + 1 end
 }
-hook = {Add = function(event, _, fn) hooks[event] = fn end}
+hook = {Add = function(event, _, fn) hooks[event] = fn end,
+        Remove = function(event) hooks[event] = nil end}
+-- The rejected job must not steal Think or the owner's cleanup. Release
+-- the slot before the callback in case it schedules the next operation.
+local cleaned, rejected, chained = 0, 0, 0
+loaded.run(function()
+  coroutine.yield()
+  return "owner"
+end, function(ok, value)
+  assert(ok and value == "owner")
+  cleaned = cleaned + 1
+  loaded.run(function() error("fixture failure") end, function(good, why)
+    assert(not good and why:find("fixture failure"))
+    chained = chained + 1
+  end)
+end)
+local owner = hooks.Think
+owner()
+loaded.run(function() error("should not run") end, function(ok, why)
+  assert(not ok and why:find("in progress"))
+  rejected = rejected + 1
+end)
+assert(hooks.Think == owner and rejected == 1 and cleaned == 0)
+hooks.Think()
+assert(cleaned == 1 and hooks.Think and hooks.Think ~= owner)
+hooks.Think()
+assert(not hooks.Think and chained == 1)
+loaded.run(function() return 42 end, function(ok, value) assert(ok and value == 42) end)
+hooks.Think()
+assert(not hooks.Think)
+print("Overlapping jobs, cleanup and chained callbacks passed")
 concommand = {Add = function() end}
 notification = {Kill = function() notices = notices + 1 end, AddLegacy = function() end}
 local callback
@@ -155,6 +185,7 @@ local function pending(request)
 end
 local first, second = {asset = asset, token = 17}, {asset = asset, token = 18}
 pending(first)
+assert(C.modelBusy(), "the map editor must wait even between two foreground jobs")
 incoming = {17, asset, id}
 ready()
 assert(callback)
@@ -177,7 +208,7 @@ callback(true, {})
 assert(sent == 1)
 incoming = {18, true, "complete", 0, ""}
 result()
-assert(not pending() and notices == 2)
+assert(not pending() and not C.modelBusy() and notices == 2)
 print("Character request and respawn ordering passed")
 
 -- Drive the same asynchronous import code as the two file picker buttons.
@@ -233,27 +264,41 @@ simulate(true, true, "direct_support_hull_26")
 simulate(true, true, nil, true)
 print("Character and prop import routing, CoACD fallback and cancellation passed")
 
--- A missing image in one slot cannot hide valid assignments in later slots.
+-- A damaged image must never reach the path-based texture cache. Other
+-- slots still bind. A repair uses the original content ID immediately.
+dofile(base .. "sourcept/character_cache.lua")(C)
+function SysTime() return 0 end
 local installed, warnings = {}, 0
 local maps = {part_1 = {normal = {name = "missing.png", hash = asset}},
               part_2 = {roughness = {name = "Bracket_R.png", hash = hash}}}
 util = {JSONToTable = function() return maps end, TableToJSON = function() return "{}" end}
-file = {Exists = function() return true end, Size = function() return 1 end, Read = function() return "{}" end}
+local damaged = true
+file = {Exists = function() return true end, Size = function() return 1 end, Read = function() return "{}" end,
+        Open = function(path)
+          local image = path:find(asset, 1, true) and (damaged and "x" or "n") or "r"
+          return {Read = function() return image end, Size = function() return 1 end, Close = function() end}
+        end}
 sourcept = {SetCharacterMaps = function(name, normal, roughness)
   installed[name] = roughness
-  return normal ~= asset
+  return true
 end}
+sourcept.CharacterDigest = function(bytes) return bytes == "n" and asset or bytes == "r" and hash or id end
 C.message = function() warnings = warnings + 1 end
 C.applyMaps(asset, 2)
-assert(warnings == 1 and installed[C.materialName(asset, 2)] == hash)
+assert(warnings == 1 and not installed[C.materialName(asset, 1)] and installed[C.materialName(asset, 2)] == hash)
+damaged = false
+C.applyMaps(asset, 2)
+assert(warnings == 1 and installed[C.materialName(asset, 1)] == "")
+file.Size = function(path) return path:find(asset .. ".dat", 1, true) and -1 or 1 end
+installed = {}
+C.applyMaps(asset, 2)
+assert(warnings == 2 and not installed[C.materialName(asset, 1)] and installed[C.materialName(asset, 2)] == hash)
 
 -- Exercise the importer's content-addressed cache with a fake filesystem.
 -- A failed rename must restore the original and close every open handle.
-dofile(base .. "sourcept/character_cache.lua")(C)
 dofile(base .. "sourcept/character_import.lua")(C)
 local png = "\137PNG\r\n\26\nimage"
 local target = "sourcept/character_pbr/" .. hash .. ".dat"
-function SysTime() return 0 end
 C.native = {FileAccessRead = function() return 1 end, FileAccessRelease = function() end}
 C.wait = function() return png end
 C.progress = function() end
@@ -297,3 +342,74 @@ cacheTest(png:sub(1, -2) .. "X", false)
 cacheTest("truncated", false)
 cacheTest("damaged", true)
 print("Independent material slots, map reuse, repair and rollback passed")
+
+-- An older dupe can start a background mesh build while a new model
+-- transfer is hashing its second block. Never mix the two streams.
+local transcript = ""
+sourcept.CharacterDigest = function(block, first, last)
+  if first == 1 then transcript = "" end
+  transcript = transcript .. block
+  return last == 1 and transcript or "pending"
+end
+local job1, job2 = {}, {}
+assert(C.digest(job1, "a", true, false) == "pending")
+local another = coroutine.create(function() return C.digest(job2, "b", true, true) end)
+assert(coroutine.resume(another) and coroutine.status(another) == "suspended")
+assert(C.digest(job1, "c", false, true) == "ac")
+local ok, digest = coroutine.resume(another)
+assert(ok and digest == "b")
+C.digest(job1, "x", true, false)
+C.releaseTransfer(job1)
+assert(C.digest(job2, "y", true, true) == "y")
+
+-- Exercise the static render cache with a stale extracted PNG and a
+-- pivot that exceeds the engine coordinate limit at scale 1.
+timer = {Create = function() end}
+RealTime = SysTime
+local ENT, P = {}, {}
+dofile(base .. "sourcept/character_cache.lua")(P)
+dofile(base .. "sourcept/character_maps.lua")(P)
+dofile(base .. "sourcept/prop_render.lua")(P, ENT)
+local pngPath = "mmd_hotloader/static/textures/" .. asset .. ".png"
+local existing, backup, loads, releases = "bad", nil, 0, 0
+file.Exists = function(path) return path == pngPath and existing ~= nil end
+file.Rename = function(from, to)
+  assert(from == pngPath and to:find(".spt-", 1, true))
+  backup, existing = existing, nil
+  return true
+end
+file.Size = function(path) assert(path == pngPath) return #existing end
+file.Open = function(path)
+  assert(path == pngPath)
+  return {Read = function() return existing end, Size = function() return #existing end, Close = function() end}
+end
+local info = {materials = {{base_texture = asset, normal_texture = asset}}, render_chunks = {},
+              render_origin = 40000, mins = 39990, maxs = 40010}
+P.propInfo = function()
+  loads = loads + 1
+  if not existing then existing = "png" end
+  return info
+end
+P.native = {PropRelease = function() releases = releases + 1 return true end}
+P.propVector = function(v) return v end
+P.propBounds = function(_, scale) assert(scale == .01) return 40000 * scale, 10 * scale end
+sourcept.CharacterDigest = function(bytes) return bytes == "png" and asset or hash end
+local bound
+sourcept.SetCharacterMaps = function(_, normal, _, _, _, _, _, prop)
+  assert(normal == asset and prop == 1 and existing == "png")
+  bound = true
+  return true
+end
+local waiting = coroutine.create(function() return P.prepareProp(hash) end)
+assert(coroutine.resume(waiting))
+hooks.Think()
+local success, prepared = coroutine.resume(waiting)
+assert(success and prepared == info, tostring(prepared))
+local entity = setmetatable({GetAssetID = function() return hash end, GetPropScale = function() return .5 end,
+  SetRenderBounds = function(_, a, b) assert(a == -5 and b == 5) end,
+  SetCollisionBounds = function(_, a, b) assert(a == -5 and b == 5) end,
+  GetBoxCollision = function() return false end}, {__index = ENT})
+entity:Think()
+assert(entity.visual.pivot == 40000 and entity.visual.half == 10)
+assert(bound and loads == 2 and releases == 1 and backup == "bad")
+print("Independent digests, PNG recovery, prop normals and downscaled bounds passed")

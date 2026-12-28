@@ -4,6 +4,20 @@
 return function(C)
   local checked = {}
   local root = "mmd_hotloader/"
+  local hashing
+
+  -- The proxy has one incremental digest. Background mesh builds (e.g.
+  -- pasting a prop) can run alongside the foreground import across frames.
+  function C.digest(job, bytes, first, last)
+    if first then
+      while hashing and hashing ~= job do coroutine.yield() end
+      hashing = job
+    end
+    local value = sourcept.CharacterDigest(bytes, first and 1 or 0, last and 1 or 0)
+    if last then hashing = nil end
+    assert(value and value ~= "", "Could not check model data")
+    return value
+  end
 
   local function pace(job)
     if SysTime() >= job.limit then
@@ -20,8 +34,7 @@ return function(C)
       local count = math.min(size - pos, 512 * 1024)
       local bytes = job.stream:Read(count)
       assert(bytes and #bytes == count, "Short read from model cache")
-      digest = sourcept.CharacterDigest(bytes, pos == 0 and 1 or 0, pos + count == size and 1 or 0)
-      assert(digest and digest ~= "", "Could not check model data")
+      digest = C.digest(job, bytes, pos == 0, pos + count == size)
       pos = pos + count
       pace(job)
     end
@@ -89,12 +102,28 @@ return function(C)
   end
 
   function C.releaseTransfer(job)
+    if hashing == job then hashing = nil end
     if job.stream then job.stream:Close() end
     if job.copy then job.copy:Close() end
     if job.transfer then C.native.CancelSharedFile(job.transfer) end
     for _, pair in ipairs(job.saved or {}) do
       if not file.Exists(pair[1], "DATA") then file.Rename(pair[2], pair[1]) end
     end
+  end
+
+  -- Never hand the renderer an unverified content-addressed image. The
+  -- same image may supply several channels or material slots in one build.
+  function C.checkImage(images, path, hash, limit)
+    if images[path] == nil then
+      local size = file.Size(path, "DATA")
+      if size <= 0 or size > limit then return false end
+      local reader = {}
+      local ok, matched = pcall(C.matches, reader, path, size, hash)
+      C.releaseTransfer(reader)
+      if not ok then return nil, matched end
+      images[path] = matched
+    end
+    return images[path]
   end
 
   function C.install(job)

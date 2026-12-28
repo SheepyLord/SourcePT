@@ -2123,17 +2123,22 @@ remixapi_MaterialHandle materialFor(const void *texture, const engine_materials:
     return screenMaterial(slot, boundScreenLook(), g_drawModulation);
   }
 #ifdef PROXY_GAME_GMOD
-  // Explicit maps belong only to the selected character part. Reuse the
-  // normal variant cache so they expire with the source texture.
+  // A local override changes only the channels the player chose. Preserve
+  // the model's own bump map even when automatic PBR conversion is off.
   if (auto maps = characters::lookup(engine_materials::currentName()); maps && !maps->failed) {
     std::lock_guard<std::recursive_mutex> lock(g_textureLock);
     refreshPartialTexture(texture);
     if (auto t = resolveTexture(texture)) {
-      const uint64_t hash = XXH3_64bits_withSeed(&maps->key, sizeof(maps->key), t->hash ^ uint64_t(nearest));
+      characters::SourceNormal normal;
+      if (maps->files[0].empty() && !asBound.pbr.normal.empty()) {
+        normal.texture = pbrMapsFor(*t, asBound, false).normal;
+        normal.ssbump = asBound.pbr.ssbump;
+      }
+      const uint64_t hash = characters::variantHash(*maps, t->hash, nearest, normal);
       auto &variant = g_emissiveMaterials[hash];
       variant.lastFrame = g_frame;
       if (!variant.handle) {
-        variant.handle = characters::create(g_api, *maps, hash, t->hash, t->legacyHash, nearest);
+        variant.handle = characters::create(g_api, *maps, hash, t->hash, t->legacyHash, nearest, normal);
         if (variant.handle) {
           t->emissive.push_back(hash);
           ++g_stats.pbrCreated;

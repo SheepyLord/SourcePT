@@ -28,7 +28,7 @@ bool valid(std::string_view name) {
          name.find_first_not_of("0123456789", 17) == name.npos;
 }
 
-std::wstring cached(const std::string &digest) {
+std::wstring cached(const std::string &digest, bool propNormal) {
   if (digest.size() != 64 || !hex(digest))
     return {};
   std::wstring path(32768, L'\0');
@@ -37,7 +37,11 @@ std::wstring cached(const std::string &digest) {
     return {};
   path.resize(n);
   path.resize(path.find_last_of(L"\\/"));
-  for (const auto part : {L"garrysmod", L"data", L"sourcept", L"character_pbr"}) {
+  const wchar_t *parts[] = {L"garrysmod", L"data", propNormal ? L"mmd_hotloader" : L"sourcept",
+                            propNormal ? L"static" : L"character_pbr", propNormal ? L"textures" : nullptr};
+  for (const auto part : parts) {
+    if (!part)
+      break;
     path += L"\\";
     path += part;
     const auto flags = GetFileAttributesW(path.c_str());
@@ -45,7 +49,7 @@ std::wstring cached(const std::string &digest) {
         !(flags & FILE_ATTRIBUTE_DIRECTORY))
       return {};
   }
-  path += L"\\" + std::wstring(digest.begin(), digest.end()) + L".dat";
+  path += L"\\" + std::wstring(digest.begin(), digest.end()) + (propNormal ? L".png" : L".dat");
   WIN32_FILE_ATTRIBUTE_DATA data{};
   if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data) ||
       (data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
@@ -55,7 +59,7 @@ std::wstring cached(const std::string &digest) {
 }
 } // namespace
 
-bool set(const std::string &name, const std::array<std::string, 4> &digests, bool openGL, bool packed) {
+bool set(const std::string &name, const std::array<std::string, 4> &digests, bool openGL, bool packed, bool propNormal) {
   if (!valid(name))
     return false;
   auto maps = std::make_shared<Maps>();
@@ -65,14 +69,14 @@ bool set(const std::string &name, const std::array<std::string, 4> &digests, boo
     key += digests[i] + "|";
     if (digests[i].empty())
       continue;
-    maps->files[i] = cached(digests[i]);
+    maps->files[i] = cached(digests[i], i == 0 && propNormal);
     if (maps->files[i].empty())
       return false;
     used = true;
   }
-  maps->openGL = openGL;
+  maps->openGL = openGL && !propNormal;
   maps->packed = packed;
-  maps->key = XXH3_64bits_withSeed(key.data(), key.size(), openGL + 2 * packed);
+  maps->key = XXH3_64bits_withSeed(key.data(), key.size(), maps->openGL + 2 * packed + 4 * propNormal);
   std::lock_guard<std::mutex> hold(lock);
   if (!used)
     materials.erase(name);
@@ -106,8 +110,16 @@ std::shared_ptr<Maps> lookup(const char *name) {
   return it == materials.end() ? nullptr : it->second;
 }
 
+uint64_t variantHash(const Maps &maps, uint64_t albedo, bool nearest, SourceNormal normal) {
+  if (!maps.files[0].empty())
+    normal = {};
+  const uint64_t flags = uint64_t(nearest) | (uint64_t(normal.texture && normal.ssbump) << 1);
+  const uint64_t key[] = {maps.key, albedo, normal.texture, flags};
+  return XXH3_64bits(key, sizeof(key));
+}
+
 remixapi_MaterialHandle create(remixapi_Interface &api, Maps &maps, uint64_t hash, uint64_t albedo,
-                               uint64_t legacy, bool nearest) {
+                               uint64_t legacy, bool nearest, SourceNormal normal) {
   const auto file = [&](unsigned i) { return maps.files[i].empty() ? nullptr : maps.files[i].c_str(); };
   wchar_t base[32];
   swprintf(base, 32, L"0x%llX", static_cast<unsigned long long>(albedo));
@@ -148,6 +160,12 @@ remixapi_MaterialHandle create(remixapi_Interface &api, Maps &maps, uint64_t has
   info.hash = hash;
   info.albedoTexture = base;
   info.normalTexture = file(0);
+  wchar_t sourceNormal[32];
+  if (!info.normalTexture && normal.texture) {
+    swprintf(sourceNormal, 32, L"0x%llX", static_cast<unsigned long long>(normal.texture));
+    info.normalTexture = sourceNormal;
+    encoding.encoding = normal.ssbump ? 4 : 2;
+  }
   info.emissiveTexture = file(3);
   if (info.emissiveTexture) {
     info.emissiveColorConstant = {1, 1, 1};
@@ -159,7 +177,7 @@ remixapi_MaterialHandle create(remixapi_Interface &api, Maps &maps, uint64_t has
   const auto result = api.CreateMaterial(&info, &handle);
   maps.failed = result != REMIXAPI_ERROR_CODE_SUCCESS || !handle;
   diag::stage("character PBR: %016llX %s (normal %u, roughness %u, metallic %u, emission %u, ORM %u, result %d)",
-              static_cast<unsigned long long>(legacy), maps.failed ? "failed" : "ready", unsigned(!!file(0)),
+              static_cast<unsigned long long>(legacy), maps.failed ? "failed" : "ready", unsigned(!!info.normalTexture),
               unsigned(!!file(1)), unsigned(!!file(2)), unsigned(!!file(3)), unsigned(maps.packed), int(result));
   return maps.failed ? nullptr : handle;
 }

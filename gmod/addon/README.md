@@ -106,13 +106,15 @@ on the current map. A dupe cannot install or import an asset.
 
 3. For different filenames or ambiguous matches, select a material and click a map type to pick
    that image. Separate roughness and metallic files take precedence during folder matching.
-   A manual packed map replaces both. **Clear** removes that assignment.
+   A manual packed map replaces both. **Clear** removes that assignment. Clearing a normal map
+   restores the prop's original normal, including when you keep a roughness or metallic override.
 
 The picker supports DDS, PNG, JPEG, BMP and true-colour TGA images up to 256 MiB each, subject to
 OpenRemix's decoder limits. The player chooses the model and each folder or individual image.
 Map copies and assignments stay under `garrysmod/data/sourcept/character_pbr`, so the source folder
-does not have to remain available. Select a damaged image again to repair it. Existing unmatched bytes
-are kept in a dated backup. Local entries live in `garrysmod/data/sourcept/characters` and
+does not have to remain available. The picker checks images before binding them. It can recover
+extracted prop textures from the model bundle. Select a damaged local map again to repair it.
+Replaced bytes are kept in a dated backup. Local entries live in `garrysmod/data/sourcept/characters` and
 `garrysmod/data/sourcept/props`.
 Workshop PBR uses the pack's own USD files automatically, including when a local model shares a
 texture that a mod replaces.

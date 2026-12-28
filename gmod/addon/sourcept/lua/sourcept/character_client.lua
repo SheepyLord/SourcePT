@@ -5,6 +5,9 @@ return function(C)
   -- and rig per map, but never the native instance of a removed entity.
   local prepared, active = {}, {}
   local panel, busy, sequence = nil, nil, 0
+  -- A pick stays busy between the local job and its server reply. The
+  -- map editor can still be open when the player starts another pick.
+  function C.modelBusy() return busy ~= nil or C.importing end
   local function message(text, ok)
     print("[SourcePT models] " .. text)
     notification.AddLegacy(text, ok and NOTIFY_GENERIC or NOTIFY_ERROR, 6)
@@ -194,7 +197,7 @@ return function(C)
   end)
 
   local function pick(entry, role, option, scale)
-    if busy or C.importing then message("Another model is still being prepared.", true) return end
+    if C.modelBusy() then message("Another model is still being prepared.", true) return end
     if not sourcept then message("Start Garry's Mod with SourcePT first.", false) return end
     if role ~= 0 then
       if not entry then message("Choose a model first.", false) return end
@@ -340,7 +343,7 @@ return function(C)
     import:SetWide(166)
     import:SetText(prop and "Import local prop..." or "Import local model...")
     import.DoClick = function()
-      if busy or C.importing then return end
+      if C.modelBusy() then return end
       if not sourcept or not sourcept.SetCharacterMaps then message("Update the SourcePT proxy first.", false) return end
       C.importing = true
       local useCoACD = prop and detailed:GetChecked()
@@ -362,7 +365,7 @@ return function(C)
     maps:SetWide(152)
     maps:SetText("PBR maps...")
     maps.DoClick = function()
-      if busy or C.importing then return end
+      if C.modelBusy() then return end
       if not selected then message("Choose a model first.", false) return end
       if not selected.files then
         local entry = selected

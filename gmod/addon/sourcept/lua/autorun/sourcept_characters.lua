@@ -66,14 +66,22 @@ function C.wait(poll, ...)
   end
 end
 
--- Resume only once per frame. The transfers also yield on a time budget.
+-- Each realm has one foreground job. Replacing its Think hook would lose
+-- both the coroutine and the callback that closes its files and transfers.
+local running
 function C.run(work, finished)
+  if running then
+    finished(false, "Another model operation is still in progress.")
+    return
+  end
   local thread = coroutine.create(work)
+  running = thread
   local key = "SourcePT.Character." .. (SERVER and "Server" or "Client")
   hook.Add("Think", key, function()
     local ok, value = coroutine.resume(thread)
     if not ok or coroutine.status(thread) == "dead" then
       hook.Remove("Think", key)
+      running = nil
       finished(ok, value)
     end
   end)
