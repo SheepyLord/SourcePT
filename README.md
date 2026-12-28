@@ -60,6 +60,18 @@ Path tracing for Source games, powered by [OpenRemix](https://github.com/OpenRen
 - Select `Start Quick Install` on the main screen and follow the prompts when asked.
 - Once it's finished, press `Launch Game` at the bottom of the launcher.
 
+### Workshop PBR packs
+On Garry's Mod x64, SourcePT checks subscribed [content packs](https://github.com/SheepyLord/Gmod-Workshop-RTX-Remix/blob/main/docs/PACKAGE_FORMAT.md)
+at startup. With an OpenRemix build that provides `remixapi_SetTextureReaderEXT`, it can read
+DDS textures straight from the downloaded GMA, including textures stored inside numbered
+`textures-*.usdz` packs. This saves close to half the combined download and installed size for
+texture-heavy packs. Mod stages and Lua add-ons still unpack normally.
+
+The first start verifies the texture data and removes matching copies previously installed by
+SourcePT. Loose texture edits take priority. Older runtimes and `OPENREMIX_PROXY_WORKSHOP_TEXTURES=0`
+restore the loose copies at the next start, so allow disk space for them. Check
+`bin/win64/shaderapi_proxy_diag.log` for which packs were read in place.
+
 ## Building
 See [building.md](https://github.com/sambow23/SourcePT/blob/main/building.md)
 
