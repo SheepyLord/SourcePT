@@ -4710,7 +4710,7 @@ void probeShaderDraw(const Draw &d, const engine_materials::Shading &taken) {
           int(taken.mode), taken.base.c_str(), d.numVertices, d.primCount);
   if (d.psConstants) {
     fprintf(out, "   ps");
-    for (int r = 0; r < 4; ++r)
+    for (int r = 0; r < 16; ++r)
       fprintf(out, " c%d=(%.3g %.3g %.3g %.3g)", r, d.psConstants[r * 4], d.psConstants[r * 4 + 1],
               d.psConstants[r * 4 + 2], d.psConstants[r * 4 + 3]);
     fprintf(out, "\n");
@@ -8663,6 +8663,8 @@ void onDraw(const Draw &d) {
     const bool water = d.blend && bound.known && nameStarts(bound.shader, "water") &&
                        bsp::providesWater(engine_materials::currentName());
     if ((!d.blend && !ps.dynamic) || water) {
+      if (water)
+        probeShaderDraw(d, {}); // the map's own, not shaded here
       ++g_stats.bspDropped;
       return;
     }
