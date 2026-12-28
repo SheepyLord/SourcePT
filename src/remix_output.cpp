@@ -8656,7 +8656,13 @@ void onDraw(const Draw &d) {
     }
   }
   if (g_worldLists > 0 && bsp::active()) {
-    if (!d.blend && !ps.dynamic) {
+    // The map's water comes blended where the shader fades it out at its
+    // shores ($depth_feather, always on in Portal 2's): kept, that opaque
+    // sheet of its flow map lay in the plane of the traced water, and which of
+    // the two a ray met changed by the frame.
+    const bool water = d.blend && bound.known && nameStarts(bound.shader, "water") &&
+                       bsp::providesWater(engine_materials::currentName());
+    if ((!d.blend && !ps.dynamic) || water) {
       ++g_stats.bspDropped;
       return;
     }
@@ -9321,6 +9327,9 @@ void onDraw(const Draw &d) {
     inst.material = glass;
     ++g_stats.refractGlassDraws;
   }
+  // The Black shader samples nothing: what sampler 0 holds is another draw's.
+  if (const remixapi_MaterialHandle black = bound.known ? bsp::blackMaterial(bound.shader) : nullptr)
+    inst.material = black;
   if (!d.texture0 && shading.mode != engine_materials::Shading::Lit)
     ++g_stats.emissiveNoTexture;
   if (d.texture0Target && screenSlot(d.texture0) < 0 && !mirror && !glass)

@@ -1681,8 +1681,15 @@ bool loadPropModel(const std::string &path, int skin, PropModel &out, bool lit =
           break;
         }
       }
+      // No such material: the engine draws the part with its error material,
+      // and the rest of the model is built here. (The whole model was left to
+      // the engine for it: Portal 2's hanging_stair_exit, whose two slivers
+      // of a greygrid the game does not ship.)
       if (!found) {
-        complete = false;
+        out.engineParts = true;
+        out.engineMaterials.push_back(lower(textures[texture]) + " (no such material)");
+        out.missingBakeOccluders = true;
+        g_world.liveMaterials.insert("___error");
         continue;
       }
       // UnlitTwoTexture (a lab monitor's screen in Portal's maps: text times
@@ -2429,6 +2436,29 @@ bool additiveGlass(const std::string &materialName, const KeyValues &kv, refract
   return true;
 }
 
+// Source's Black shader (Portal 2's far walls, models/props_hub/
+// glados_chamber_dest01): black whatever lights it, only the fog over it. It
+// has no texture: as a surface without one it was the runtime's default white.
+bool blackShader(const std::string &shader) { return shader == "black" || shader.rfind("black_", 0) == 0; }
+remixapi_MaterialHandle createBlack(const std::string &key) {
+  remixapi_MaterialInfoOpaqueEXT opaque = {};
+  opaque.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_EXT;
+  opaque.albedoConstant = {0, 0, 0};
+  opaque.opacityConstant = 1;
+  opaque.roughnessConstant = 1;
+  opaque.alphaTestType = 7;
+  remixapi_MaterialInfo info = {};
+  info.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO;
+  info.pNext = &opaque;
+  info.hash = XXH3_64bits(key.data(), key.size()) | 1;
+  info.filterMode = 1;
+  info.wrapModeU = info.wrapModeV = 1;
+  remixapi_MaterialHandle handle = nullptr;
+  if (!g_world.api || g_world.api->CreateMaterial(&info, &handle) != REMIXAPI_ERROR_CODE_SUCCESS)
+    return nullptr;
+  return handle;
+}
+
 int materialByName(const std::string &name, bool brush) {
   const std::string key = lower(name);
   const std::string cacheKey = brush ? "\x01" + key : key;
@@ -2620,6 +2650,14 @@ int materialByName(const std::string &name, bool brush) {
     std::memcpy(m.waterColor, &translucent.transmittanceColor, sizeof(m.waterColor));
     m.waterDistance = translucent.transmittanceMeasurementDistance;
     m.waterFogEnd = translucentWater && fogWater ? std::max(fogEnd, 1.0f) : 0;
+    slot = int(g_world.materials.size());
+    g_world.materials.push_back(std::move(m));
+    return slot;
+  }
+  if (blackShader(kv.shader)) {
+    m.noCull = std::atoi(kv.values["$nocull"].c_str()) != 0;
+    m.ref.handle = createBlack(cacheKey);
+    m.resolved = m.owned = m.ref.handle != nullptr;
     slot = int(g_world.materials.size());
     g_world.materials.push_back(std::move(m));
     return slot;
@@ -7207,6 +7245,21 @@ bool mirrorsOn() { return mirrorsEnabled(); }
 bool leftToEngine(const char *materialName) {
   return materialName && *materialName && !g_world.liveMaterials.empty() &&
          g_world.liveMaterials.count(lower(materialName)) != 0;
+}
+
+bool providesWater(const char *materialName) {
+  if (!g_active || !materialName || !*materialName)
+    return false;
+  const auto it = g_world.materialIndex.find("\x01" + lower(materialName)); // (as the map's faces name it)
+  return it != g_world.materialIndex.end() && it->second >= 0 && g_world.materials[size_t(it->second)].waterBody &&
+         g_world.materials[size_t(it->second)].resolved;
+}
+
+remixapi_MaterialHandle blackMaterial(const char *shader) {
+  if (!shader || !g_world.api || !blackShader(lower(shader)))
+    return nullptr;
+  static const remixapi_MaterialHandle black = createBlack("black shader"); // for the process
+  return black;
 }
 
 bool waterBottomMaterial(const char *materialName) {
